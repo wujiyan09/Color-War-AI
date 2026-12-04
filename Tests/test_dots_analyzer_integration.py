@@ -35,10 +35,13 @@ class NativeAnalyzerTests(unittest.TestCase):
         self.assertNotIn("setupTabBar", menu)
 
     def test_analyzer_setup_offers_supported_sizes_and_self_color(self):
-        self.assertIn("private let supportedSizes = [6, 9, 12]", SWIFT)
+        setup = SWIFT[SWIFT.index("private struct AnalyzerSetupView"):SWIFT.index("private struct AnalyzerBoardView")]
+        self.assertIn("private let supportedSizes = Array(5...12)", setup)
+        self.assertIn("in: 5...12, step: 1", setup)
         self.assertIn('Text("红色").tag(0)', SWIFT)
         self.assertIn('Text("蓝色").tag(1)', SWIFT)
         self.assertIn('Label("进入分析器", systemImage: "sparkle.magnifyingglass")', SWIFT)
+        self.assertIn("return (5...12).contains(value) ? value : 6", SWIFT)
 
     def test_native_board_has_corner_setup_editing_tools_and_responsive_layout(self):
         self.assertIn("initial[0][0] = Cell(owner: 0, count: 1)", SWIFT)
@@ -100,7 +103,7 @@ class NativeAnalyzerTests(unittest.TestCase):
         self.assertIn("static func bestMove(cells inputCells", drive)
         analyzer = SWIFT[SWIFT.index("private struct AnalyzerPlayView"):SWIFT.index("struct StartMenuView")]
         self.assertIn("playerType: .driveBot", analyzer)
-        self.assertIn("DriveBotpickEngine.applyMove", analyzer)
+        self.assertIn("Nov15DuelSearch.applyMove", analyzer)
         self.assertIn("pushUndoSnapshot()", analyzer)
 
     def test_portrait_hides_both_side_player_indicators(self):
@@ -115,8 +118,11 @@ class NativeAnalyzerTests(unittest.TestCase):
 
     def test_analyzer_import_size_validation_and_native_tabbar_transition(self):
         menu = SWIFT[SWIFT.index("struct StartMenuView"):SWIFT.index("private struct AnalyzerLandingView")]
-        self.assertIn("![6, 9, 12].contains(archive.boardSize)", menu)
-        self.assertIn("分析器只支持导入 6×6、9×9 或 12×12 棋盘。", menu)
+        analyzer = SWIFT[SWIFT.index("private struct AnalyzerPlayView"):SWIFT.index("struct StartMenuView")]
+        self.assertIn("!(5...12).contains(archive.boardSize)", menu)
+        self.assertIn("分析器只支持导入 5×5 至 12×12 棋盘。", menu)
+        self.assertIn("initialArchive.flatMap { (5...12).contains($0.boardSize) ? $0 : nil }", analyzer)
+        self.assertIn("guard (5...12).contains(archive.boardSize) else { return }", analyzer)
         self.assertIn(".toolbarVisibility(analyzerNavigationPath.isEmpty ? .visible : .hidden, for: .tabBar)", menu)
         self.assertIn(".animation(.easeInOut(duration: 0.32), value: analyzerNavigationPath.isEmpty)", menu)
 
@@ -153,7 +159,8 @@ class NativeAnalyzerTests(unittest.TestCase):
         self.assertIn("compressionQuality: 0.72", SWIFT)
 
     def test_analysis_runs_duel_solver_and_waits_for_opponent(self):
-        self.assertIn("isLocalDuelMode: true", SWIFT)
+        analyzer = SWIFT[SWIFT.index("private struct AnalyzerPlayView"):SWIFT.index("struct StartMenuView")]
+        self.assertIn("isLocalDuelMode: false", analyzer)
         self.assertIn("playerType: .driveBot", SWIFT)
         self.assertIn("let move = await solver.calculateBestMove()", SWIFT)
         self.assertIn("highlightedCell = row * boardSize + column", SWIFT)
@@ -200,16 +207,16 @@ class NativeAnalyzerTests(unittest.TestCase):
         self.assertIn("width: compact ? 9 : 6, height: compact ? 9 : 6", panel)
         self.assertIn("proxy.size.height - 374", SWIFT)
 
-    def test_analyzer_uses_deep_search_with_five_second_cap_from_opening(self):
-        self.assertIn("timeLimitOverride: TimeInterval? = nil", SWIFT)
-        self.assertIn("min(5000, max(20, (timeLimitOverride ?? 5.0) * 1000))", SWIFT)
-        self.assertIn("if movesPlayed < 30, ownMoves < 12", SWIFT)
-        self.assertIn("DriveOpeningBook.nextOwnedMove", SWIFT)
-        self.assertIn("directBotpickSearch: Bool = false", SWIFT)
-        analyzer = SWIFT[SWIFT.index("private func runSelfMove()"):SWIFT.index("private func startOrResume()")]
-        self.assertIn("aiLevel: .extreme", analyzer)
-        self.assertIn("searchTimeLimitOverride: 5.0", analyzer)
-        self.assertIn("directBotpickSearch: true", analyzer)
+    def test_analyzer_search_skips_opening_book(self):
+        analyzer = SWIFT[SWIFT.index("private struct AnalyzerPlayView"):SWIFT.index("struct StartMenuView")]
+        run_self_move = analyzer[analyzer.index("private func runSelfMove()"):analyzer.index("private func startOrResume()")]
+        duel_search = (ROOT / "Nov15DuelSearch.swift").read_text()
+        self.assertIn("isLocalDuelMode: false", run_self_move)
+        self.assertIn("localDuelMovesPlayed: moveCount", run_self_move)
+        self.assertIn("openingSeed: isLocalDuelMode ? openingSeed : nil", SWIFT)
+        self.assertIn("strength: isLocalDuelMode ? duelStrength : Nov15DuelSearch.maxStrength", SWIFT)
+        self.assertIn("if !weak, let seed = openingSeed", duel_search)
+        self.assertIn("DriveOpeningBook.nextOwnedMove", duel_search)
 
     def test_analyzer_counter_removed_and_gameplay_header_is_compact(self):
         analyzer = SWIFT[SWIFT.index("private struct AnalyzerPlayView"):SWIFT.index("struct StartMenuView")]

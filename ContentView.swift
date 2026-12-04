@@ -1604,7 +1604,7 @@ private struct AnalyzerSetupView: View {
     @Binding var selfColor: Int
     let onStart: () -> Void
 
-    private let supportedSizes = [6, 9, 12]
+    private let supportedSizes = Array(5...12)
 
     var body: some View {
         VStack(spacing: 14) {
@@ -1618,9 +1618,10 @@ private struct AnalyzerSetupView: View {
                 Slider(value: Binding(
                     get: { Double(boardSize) },
                     set: { value in
-                        boardSize = supportedSizes.min(by: { abs($0 - Int(value)) < abs($1 - Int(value)) }) ?? 6
+                        let roundedSize = Int(value.rounded())
+                        boardSize = supportedSizes.min(by: { abs($0 - roundedSize) < abs($1 - roundedSize) }) ?? 6
                     }
-                ), in: 6...12, step: 3)
+                ), in: 5...12, step: 1)
                 .tint(.darkNavyBlue)
             }
             .padding(12)
@@ -1896,9 +1897,9 @@ private struct AnalyzerPlayView: View {
          importedReplay: Binding<MatchReplay?> = .constant(nil)) {
         self.game = game
         self._importedReplay = importedReplay
-        let validArchive = initialArchive.flatMap { [6, 9, 12].contains($0.boardSize) ? $0 : nil }
+        let validArchive = initialArchive.flatMap { (5...12).contains($0.boardSize) ? $0 : nil }
         let requestedSize = validArchive?.boardSize ?? boardSize
-        let initialSize = [6, 9, 12].contains(requestedSize) ? requestedSize : 6
+        let initialSize = (5...12).contains(requestedSize) ? requestedSize : 6
         self._boardSize = State(initialValue: initialSize)
         self._selfColor = selfColor
         self._importedArchive = importedArchive
@@ -1927,7 +1928,7 @@ private struct AnalyzerPlayView: View {
     }
 
     private func loadArchiveIntoAnalyzer(_ archive: GameSaveArchive) {
-        guard [6, 9, 12].contains(archive.boardSize) else { return }
+        guard (5...12).contains(archive.boardSize) else { return }
         aiTask?.cancel()
         boardSize = archive.boardSize
         board = Self.makeBoard(size: archive.boardSize, selfColor: selfColor, archive: archive)
@@ -1989,8 +1990,8 @@ private struct AnalyzerPlayView: View {
             board: board,
             hasEntered: [true, true],
             eliminated: [false, false],
-            // Same engine as Bot 3 in the duel game (Nov15DuelSearch), max strength,
-            // no opening book (isLocalDuelMode false => no seed, maxStrength).
+            // Same engine as Bot 3 in the duel game (Nov15DuelSearch), max strength.
+            // Non-local-duel mode passes no opening seed, so analysis never uses the opening book.
             isLocalDuelMode: false,
             localDuelMovesPlayed: moveCount
         )
@@ -2328,7 +2329,7 @@ struct StartMenuView: View {
     @State private var selectedPhotosItem: PhotosPickerItem?
     @State private var analyzerBoardSize = {
         let value = UserDefaults.standard.integer(forKey: "CW_Analyzer_BoardSize")
-        return [6, 9, 12].contains(value) ? value : 6
+        return (5...12).contains(value) ? value : 6
     }()
     @State private var analyzerSelfColor = UserDefaults.standard.integer(forKey: "CW_Analyzer_SelfColor") == 1 ? 1 : 0
     @State private var pendingAnalyzerArchive: GameSaveArchive?
@@ -2560,8 +2561,8 @@ struct StartMenuView: View {
     }
 
     private func handleArchiveSelection(_ archive: GameSaveArchive) -> Bool {
-        if selectedTab == 2 && ![6, 9, 12].contains(archive.boardSize) {
-            unsupportedArchiveMessage = "分析器只支持导入 6×6、9×9 或 12×12 棋盘。"
+        if selectedTab == 2 && !(5...12).contains(archive.boardSize) {
+            unsupportedArchiveMessage = "分析器只支持导入 5×5 至 12×12 棋盘。"
             return false
         }
         let activeCount = archive.playerTypes.filter { $0.isEnabled }.count

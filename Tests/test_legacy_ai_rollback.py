@@ -113,18 +113,22 @@ class Bot3DriveParityTests(unittest.TestCase):
         self.assertNotIn("if level == 2", wrapper)
         self.assertIn("let actualMovesRed = firstSide == 0 ? firstSideMoves : secondSideMoves", wrapper)
 
-    def test_analyzer_and_duel_share_search_and_move_transition_with_five_second_cap(self):
+    def test_analyzer_and_duel_share_search_and_move_transition_without_opening_book(self):
         analyzer = APP[APP.index("private struct AnalyzerPlayView"):APP.index("struct StartMenuView")]
         self.assertIn("playerType: .driveBot", analyzer)
         self.assertIn("aiLevel: .extreme", analyzer)
         self.assertIn("activePlayers: [0, 1]", analyzer)
-        self.assertIn("searchTimeLimitOverride: 5.0", analyzer)
-        self.assertIn("DriveBotpickEngine.applyMove", analyzer)
+        self.assertIn("isLocalDuelMode: false", analyzer)
+        self.assertIn("Nov15DuelSearch.applyMove", analyzer)
         self.assertIn("selfColor", analyzer)
         self.assertIn("moveCount", analyzer)
         self.assertIn("pushUndoSnapshot()", analyzer)
         self.assertIn("undoStack", analyzer)
         self.assertIn("selectedBrush", analyzer)
+
+        n15 = (ROOT / "Nov15DuelSearch.swift").read_text()
+        self.assertIn("openingSeed: isLocalDuelMode ? openingSeed : nil", AI)
+        self.assertIn("if !weak, let seed = openingSeed", n15)
 
         self.assertIn("DriveBotpickEngine.bestMove", AI)
         resolver_start = MODEL.index("private func resolveMove(")
@@ -146,7 +150,9 @@ class Bot3DriveParityTests(unittest.TestCase):
     def test_analyzer_budget_override_cannot_exceed_drive_hard_cap(self):
         wrapper = AI[AI.index("private struct DriveDuelSearch"):AI.index("// MARK: - 7.")]
         self.assertIn("min(5000, max(20, (timeLimitOverride ?? 5.0) * 1000))", wrapper)
-        self.assertIn("directBotpickSearch: true", APP)
+        analyzer = APP[APP.index("private struct AnalyzerPlayView"):APP.index("struct StartMenuView")]
+        self.assertIn("isLocalDuelMode: false", analyzer)
+        self.assertNotIn("directBotpickSearch: true", analyzer)
         self.assertIn("softTimeMs: nil", wrapper)
         self.assertIn("let hardDeadline", DRIVE)
         self.assertIn("limits.timeMs", DRIVE)
