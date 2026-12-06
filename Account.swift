@@ -1023,7 +1023,7 @@ private struct AccountGlassCard<Content: View>: View {
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
-            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: PlayerPreset.cardCornerRadius))
+            .cwGlass(.regular.interactive(), in: .rect(cornerRadius: PlayerPreset.cardCornerRadius))
     }
 }
 
@@ -1041,7 +1041,7 @@ struct AccountTabView: View {
     @State private var path: [AccountRoute] = []
 
     var body: some View {
-        NavigationStack(path: $path) {
+        CWPathStack(path: $path) {
             Group {
                 if store.isLoggedIn {
                     loggedInHome
@@ -1053,12 +1053,11 @@ struct AccountTabView: View {
             .background(background)
             .navigationTitle("我的")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(.visible, for: .navigationBar)
-            .navigationDestination(for: AccountRoute.self) { route in
-                destination(route)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(background)
-            }
+            .cwNavigationBarBackgroundVisible()
+        } destination: { route in
+            destination(route)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(background)
         }
     }
 
@@ -1097,7 +1096,7 @@ struct AccountTabView: View {
             await store.refreshFriends()
         }
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItem(placement: .navigationBarTrailing) {
                 Menu {
                     Button(role: .destructive) { store.logout() } label: {
                         Label("退出登录", systemImage: "rectangle.portrait.and.arrow.right")
@@ -1148,7 +1147,7 @@ private struct AccountAuthView: View {
                     TextField("用户名", text: $username)
                         .textFieldStyle(.roundedBorder)
                         .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
+                        .disableAutocorrection(true)
                         .textContentType(.username)
                     SecureField(isRegister ? "密码（至少 6 位）" : "密码", text: $password)
                         .textFieldStyle(.roundedBorder)
@@ -1180,7 +1179,7 @@ private struct AccountAuthView: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 12)
                         .contentShape(Capsule())
-                        .glassEffect(.regular.tint(canSubmit ? .darkNavyBlue : .gray).interactive(), in: .capsule)
+                        .cwGlass(.regular.tint(canSubmit ? .darkNavyBlue : .gray).interactive(), in: .capsule)
                     }
                     .buttonStyle(.plain)
                     .disabled(!canSubmit)
@@ -1196,7 +1195,7 @@ private struct AccountAuthView: View {
             .frame(minHeight: proxy.size.height)
         }
         }
-        .onChange(of: isRegister) { _, _ in store.errorMessage = nil }
+        .cwOnChange(of: isRegister) { _, _ in store.errorMessage = nil }
     }
 }
 
@@ -1230,7 +1229,7 @@ private struct ProfileEditView: View {
     @State private var username = ""
     @State private var emoji = "🙂"
     @State private var emojiColor = Color(hex: "#1E5BB8")
-    @State private var photoItem: PhotosPickerItem?
+    @State private var showPhotoPicker = false
     @State private var photoAvatar: String?
     @State private var useEmoji = false
     @State private var barkKey = ""
@@ -1251,12 +1250,12 @@ private struct ProfileEditView: View {
                         AvatarView(avatar: previewAvatar, name: username, size: 96)
                         Spacer()
                     }
-                    PhotosPicker(selection: $photoItem, matching: .images) {
+                    Button { showPhotoPicker = true } label: {
                         Label("从相册选择头像", systemImage: "photo")
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 10)
                             .contentShape(Capsule())
-                            .glassEffect(.regular.interactive(), in: .capsule)
+                            .cwGlass(.regular.interactive(), in: .capsule)
                     }
                     .buttonStyle(.plain)
                     Text("或者用表情头像").font(.caption).foregroundStyle(.white.opacity(0.7))
@@ -1283,14 +1282,14 @@ private struct ProfileEditView: View {
                     TextField("用户名", text: $username)
                         .textFieldStyle(.roundedBorder)
                         .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
+                        .disableAutocorrection(true)
                 }
                 AccountGlassCard {
                     Text("Bark 推送（可选）").font(.caption).foregroundStyle(.white.opacity(0.7))
                     TextField("Bark Key（App Store 的 Bark App 里复制）", text: $barkKey)
                         .textFieldStyle(.roundedBorder)
                         .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
+                        .disableAutocorrection(true)
                     Text("填了以后，App 没打开时也能通过 Bark 收到好友邀请。")
                         .font(.caption2).foregroundStyle(.white.opacity(0.6))
                 }
@@ -1310,7 +1309,7 @@ private struct ProfileEditView: View {
                     Text("保存").bold().foregroundStyle(.white)
                         .frame(maxWidth: .infinity).padding(.vertical, 12)
                         .contentShape(Capsule())
-                        .glassEffect(.regular.tint(.darkNavyBlue).interactive(), in: .capsule)
+                        .cwGlass(.regular.tint(.darkNavyBlue).interactive(), in: .capsule)
                 }
                 .buttonStyle(.plain)
                 .disabled(store.isBusy)
@@ -1325,15 +1324,11 @@ private struct ProfileEditView: View {
             username = store.user?.username ?? ""
             barkKey = store.user?.barkKey ?? ""
         }
-        .onChange(of: photoItem) { _, item in
-            guard let item else { return }
-            Task {
-                guard let data = try? await item.loadTransferable(type: Data.self),
-                      let image = UIImage(data: data),
-                      let encoded = Self.encodeAvatar(image) else { return }
-                photoAvatar = encoded
-                useEmoji = false
-            }
+        .cwPhotoPicker(isPresented: $showPhotoPicker) { data in
+            guard let image = UIImage(data: data),
+                  let encoded = Self.encodeAvatar(image) else { return }
+            photoAvatar = encoded
+            useEmoji = false
         }
     }
 
@@ -1448,7 +1443,7 @@ private struct MatchHistoryView: View {
                 Text("最近 5 局和你保存的对局可以复盘，复盘只存在这台设备上。")
             }
         }
-        .scrollContentBackground(.hidden)
+        .cwScrollContentBackgroundHidden()
         .navigationTitle("战绩")
         .refreshable { await store.refreshHistory() }
         .task { await store.refreshHistory() }
@@ -1489,13 +1484,13 @@ private struct ReplayView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .navigationTitle("复盘")
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .navigationBarTrailing) {
                     Button { recorder.analyzerImportID = replay.id } label: {
                         Label("导入分析器", systemImage: "sparkle.magnifyingglass")
                     }
                     .disabled(!replay.isAnalyzerImportable)
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .navigationBarTrailing) {
                     Button { recorder.toggleSaved(replay.id) } label: {
                         Label(replay.isSaved ? "已保存" : "保存", systemImage: replay.isSaved ? "bookmark.fill" : "bookmark")
                     }
@@ -1511,7 +1506,7 @@ private struct ReplayView: View {
             Image(systemName: icon).font(.title3).foregroundStyle(.white)
                 .frame(width: 48, height: 48)
                 .contentShape(Circle())
-                .glassEffect(.regular.interactive(), in: .circle)
+                .cwGlass(.regular.interactive(), in: .circle)
         }
         .buttonStyle(.plain)
     }
@@ -1559,7 +1554,7 @@ private struct ReplayBoard: View {
                 }
             }
             .padding(border)
-            .glassEffect(.regular, in: .rect(cornerRadius: PlayerPreset.cardCornerRadius))
+            .cwGlass(.regular, in: .rect(cornerRadius: PlayerPreset.cardCornerRadius))
             .frame(width: boardDimension, height: boardDimension)
             .allowsHitTesting(false)
             .frame(width: proxy.size.width, height: proxy.size.height)
@@ -1638,7 +1633,7 @@ private struct LeaderboardControls: View {
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 10).padding(.vertical, 6)
                                 .contentShape(Capsule())
-                                .glassEffect(.regular.tint(aiKey == level.aiKey ? .darkNavyBlue : .clear).interactive(), in: .capsule)
+                                .cwGlass(.regular.tint(aiKey == level.aiKey ? .darkNavyBlue : .clear).interactive(), in: .capsule)
                         }
                         .buttonStyle(.plain)
                     }
@@ -1655,7 +1650,7 @@ private struct LeaderboardControls: View {
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 10).padding(.vertical, 6)
                                 .contentShape(Capsule())
-                                .glassEffect(.regular.tint(boardSize == size.boardSize ? .darkNavyBlue : .clear).interactive(), in: .capsule)
+                                .cwGlass(.regular.tint(boardSize == size.boardSize ? .darkNavyBlue : .clear).interactive(), in: .capsule)
                         }
                         .buttonStyle(.plain)
                     }
@@ -1801,13 +1796,13 @@ private struct FriendsView: View {
                 HStack {
                     TextField("输入对方的用户名", text: $newFriend)
                         .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
+                        .disableAutocorrection(true)
                     Button("发送申请") {
                         let name = newFriend
                         newFriend = ""
                         Task { await store.addFriend(username: name) }
                     }
-                    .buttonStyle(.glassProminent)
+                    .cwGlassButtonStyle(prominent: true)
                     .tint(.darkNavyBlue)
                     .disabled(newFriend.trimmingCharacters(in: .whitespaces).count < 2)
                 }
@@ -1823,10 +1818,10 @@ private struct FriendsView: View {
                             Text(user.username)
                             Spacer()
                             Button("接受") { Task { await store.respondFriend(user, accept: true) } }
-                                .buttonStyle(.glassProminent)
+                                .cwGlassButtonStyle(prominent: true)
                                 .tint(.darkNavyBlue)
                             Button("拒绝") { Task { await store.respondFriend(user, accept: false) } }
-                                .buttonStyle(.glass)
+                                .cwGlassButtonStyle()
                         }
                     }
                 }
@@ -1852,7 +1847,7 @@ private struct FriendsView: View {
                         } label: {
                             Label("邀请联机", systemImage: "paperplane.fill")
                         }
-                        .buttonStyle(.glassProminent)
+                        .cwGlassButtonStyle(prominent: true)
                         .tint(.darkNavyBlue)
                     }
                     .swipeActions {
@@ -1873,9 +1868,9 @@ private struct FriendsView: View {
                 }
             }
         }
-        .scrollContentBackground(.hidden)
+        .cwScrollContentBackgroundHidden()
         .navigationTitle("好友")
-        .navigationDestination(item: $recordFriend) { FriendRecordView(friend: $0) }
+        .cwNavigationDestination(item: $recordFriend) { FriendRecordView(friend: $0) }
         .refreshable { await store.refreshFriends() }
         .task {
             store.errorMessage = nil
@@ -1900,13 +1895,13 @@ struct AccountOverlay: View {
                     }
                     Spacer()
                     Button("加入") { Task { await store.respondInvite(invite, accept: true) } }
-                        .buttonStyle(.glassProminent)
+                        .cwGlassButtonStyle(prominent: true)
                         .tint(.darkNavyBlue)
                     Button("拒绝") { Task { await store.respondInvite(invite, accept: false) } }
-                        .buttonStyle(.glass)
+                        .cwGlassButtonStyle()
                 }
                 .padding(12)
-                .glassEffect(.regular.interactive(), in: .rect(cornerRadius: PlayerPreset.cardCornerRadius))
+                .cwGlass(.regular.interactive(), in: .rect(cornerRadius: PlayerPreset.cardCornerRadius))
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
             if let toast = store.toast {
@@ -1914,7 +1909,7 @@ struct AccountOverlay: View {
                     .font(.subheadline.bold())
                     .foregroundStyle(.white)
                     .padding(.horizontal, 16).padding(.vertical, 10)
-                    .glassEffect(.regular, in: .capsule)
+                    .cwGlass(.regular, in: .capsule)
                     .transition(.move(edge: .top).combined(with: .opacity))
                     .task(id: toast) {
                         try? await Task.sleep(nanoseconds: 2_500_000_000)
@@ -1969,7 +1964,7 @@ private struct TipSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
+        CWNavigationStack {
             VStack(spacing: 16) {
                 if let image {
                     Image(uiImage: image)
@@ -1986,7 +1981,7 @@ private struct TipSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
         }
-        .presentationDetents([.medium, .large])
+        .cwPresentationDetentsMediumLarge()
     }
 }
 
@@ -2038,7 +2033,7 @@ private struct FriendRecordView: View {
                 }
             }
         }
-        .scrollContentBackground(.hidden)
+        .cwScrollContentBackgroundHidden()
         .navigationTitle("\(friend.username) 的战绩")
         .task { await load() }
         .refreshable { await load() }
@@ -2075,7 +2070,7 @@ private struct ChangePasswordCard: View {
             } label: {
                 Label("修改密码", systemImage: "key.fill").frame(maxWidth: .infinity)
             }
-            .buttonStyle(.glass)
+            .cwGlassButtonStyle()
             .disabled(busy)
             if let message { Text(message).font(.caption).foregroundStyle(isError ? .orange : .green) }
         }
@@ -2119,7 +2114,7 @@ private struct DeleteAccountCard: View {
                 Label("注销账号", systemImage: "person.crop.circle.badge.xmark")
                     .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.glass)
+            .cwGlassButtonStyle()
             .tint(.red)
             .disabled(busy)
             if let error { Text(error).font(.caption).foregroundStyle(.orange) }

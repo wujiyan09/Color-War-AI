@@ -10,7 +10,7 @@ import AppleProductTypes
 let package = Package(
     name: "我的 App",
     platforms: [
-        .iOS("26.0")
+        .iOS("15.0")
     ],
     products: [
         .iOSApplication(

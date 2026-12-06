@@ -613,7 +613,7 @@ struct PlayerProgressOrbView: View {
                 }
             }
             .frame(width: size, height: size)
-            .glassEffect(.regular.interactive(), in: .circle)
+            .cwGlass(.regular.interactive(), in: .circle)
             .scaleEffect(isCurrentTurn ? 1.15 : 1.0)
             .shadow(color: isCurrentTurn ? color.opacity(0.8) : .clear, radius: 10, x: 0, y: 0)
             .animation(.spring(response: 0.25, dampingFraction: 0.65), value: isCurrentTurn)
@@ -716,7 +716,7 @@ struct BoardView: View {
                         .allowsHitTesting(false)
                     }
                 }
-                .glassEffect(.regular.interactive(), in: .rect(cornerRadius: PlayerPreset.cardCornerRadius))
+                .cwGlass(.regular.interactive(), in: .rect(cornerRadius: PlayerPreset.cardCornerRadius))
                 .frame(width: actualBoardDimension, height: actualBoardDimension)
                 
                 if showPlayerIndicators {
@@ -730,7 +730,7 @@ struct BoardView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
             .onAppear { onBoardDimensionCalculated(actualBoardDimension) }
-            .onChange(of: actualBoardDimension) { _, newDim in
+            .cwOnChange(of: actualBoardDimension) { _, newDim in
                 onBoardDimensionCalculated(newDim)
             }
         }
@@ -893,7 +893,7 @@ struct EmojiPickerSheet: View {
     @State private var errorMessage: String? = nil
     
     var body: some View {
-        NavigationStack {
+        CWNavigationStack {
             ScrollView {
                 VStack(spacing: 20) {
                     if let err = errorMessage {
@@ -911,12 +911,11 @@ struct EmojiPickerSheet: View {
                             Image(systemName: "paintpalette.fill")
                             Text("使用默认纯色/拟态棋子")
                         }
-                        .font(.subheadline)
-                        .bold()
+                        .font(.subheadline.bold())
                         .padding(.horizontal, 16)
                         .padding(.vertical, 8)
                         .contentShape(Capsule())
-                        .glassEffect(.regular.interactive(), in: .capsule)
+                        .cwGlass(.regular.interactive(), in: .capsule)
                     }
                     .buttonStyle(.plain)
                     .padding(.top)
@@ -972,7 +971,7 @@ struct EmojiPickerSheet: View {
                                 .padding(.horizontal, 16)
                                 .padding(.vertical, 8)
                                 .contentShape(Capsule())
-                                .glassEffect(.regular.tint(.darkNavyBlue).interactive(), in: .capsule)
+                                .cwGlass(.regular.tint(.darkNavyBlue).interactive(), in: .capsule)
                         }
                         .buttonStyle(.plain)
                     }
@@ -985,7 +984,7 @@ struct EmojiPickerSheet: View {
                 Button("取消") { dismiss() }
             }
         }
-        .presentationBackground(.thinMaterial)
+        .cwPresentationBackgroundThinMaterial()
     }
 }
 
@@ -1030,8 +1029,7 @@ struct LocalGameSetupView: View {
                         set: { game.updateLocalPlayerName(at: idx, to: $0) }
                     ))
                     .foregroundColor(.white)
-                    .font(.subheadline)
-                    .bold()
+                    .font(.subheadline.bold())
                     .textFieldStyle(.plain)
                     
                     Spacer(minLength: 4)
@@ -1087,7 +1085,7 @@ struct LocalGameSetupView: View {
                 .tint(Color.darkNavyBlue)
             }
             .padding(12)
-            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: PlayerPreset.cardCornerRadius))
+            .cwGlass(.regular.interactive(), in: .rect(cornerRadius: PlayerPreset.cardCornerRadius))
             
             // Keep the player rows in one stable view hierarchy. ViewThatFits previously
             // replaced this subtree with a second copy when the keyboard reduced the
@@ -1097,7 +1095,7 @@ struct LocalGameSetupView: View {
                 playerRowsContent
             }
             .frame(maxHeight: 220)
-            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: PlayerPreset.cardCornerRadius))
+            .cwGlass(.regular.interactive(), in: .rect(cornerRadius: PlayerPreset.cardCornerRadius))
             
             Button(action: {
                 guard game.canStartGame else { return }
@@ -1111,7 +1109,7 @@ struct LocalGameSetupView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 12)
                 .contentShape(Capsule())
-                .glassEffect(.regular.tint(game.canStartGame ? .darkNavyBlue : .gray).interactive(), in: .capsule)
+                .cwGlass(.regular.tint(game.canStartGame ? .darkNavyBlue : .gray).interactive(), in: .capsule)
             }
             .buttonStyle(.plain)
             .opacity(game.canStartGame ? 1.0 : 0.4)
@@ -1167,7 +1165,7 @@ struct DualPlayerSetupView: View {
             }
             .frame(maxWidth: .infinity, minHeight: 150)
             .contentShape(RoundedRectangle(cornerRadius: PlayerPreset.cardCornerRadius))
-            .glassEffect(.regular.interactive().tint(color.opacity(0.18)), in: .rect(cornerRadius: PlayerPreset.cardCornerRadius))
+            .cwGlass(.regular.interactive().tint(color.opacity(0.18)), in: .rect(cornerRadius: PlayerPreset.cardCornerRadius))
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(title)，\(duelDisplayName(type.wrappedValue))，重复点按切换")
@@ -1193,7 +1191,7 @@ struct DualPlayerSetupView: View {
                 .tint(Color.darkNavyBlue)
             }
             .padding(12)
-            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: PlayerPreset.cardCornerRadius))
+            .cwGlass(.regular.interactive(), in: .rect(cornerRadius: PlayerPreset.cardCornerRadius))
 
             VStack(spacing: 10) {
                 HStack {
@@ -1216,7 +1214,7 @@ struct DualPlayerSetupView: View {
                 .tint(Color.darkNavyBlue)
             }
             .padding(12)
-            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: PlayerPreset.cardCornerRadius))
+            .cwGlass(.regular.interactive(), in: .rect(cornerRadius: PlayerPreset.cardCornerRadius))
 
             HStack(spacing: 12) {
                 playerCard(title: "玩家 1", type: $playerOneType, color: .red, icon: "person.fill")
@@ -1232,7 +1230,7 @@ struct DualPlayerSetupView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 12)
                 .contentShape(Capsule())
-                .glassEffect(.regular.tint(.darkNavyBlue).interactive(), in: .capsule)
+                .cwGlass(.regular.tint(.darkNavyBlue).interactive(), in: .capsule)
             }
             .buttonStyle(.plain)
         }
@@ -1275,7 +1273,7 @@ struct RemoteWebSocketSetupView: View {
                     .disabled(profile.myNickname.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
                 .padding(10)
-                .glassEffect(.regular.interactive(), in: .rect(cornerRadius: PlayerPreset.cardCornerRadius))
+                .cwGlass(.regular.interactive(), in: .rect(cornerRadius: PlayerPreset.cardCornerRadius))
             }
 
             if wsManager.isConnected {
@@ -1287,7 +1285,7 @@ struct RemoteWebSocketSetupView: View {
                         Spacer()
                     }
                     .padding(10)
-                    .glassEffect(.regular.interactive(), in: .rect(cornerRadius: PlayerPreset.cardCornerRadius))
+                    .cwGlass(.regular.interactive(), in: .rect(cornerRadius: PlayerPreset.cardCornerRadius))
 
                     RoomLobbyView(game: game, onExitLobby: {
                         game.leaveOnlineMode()
@@ -1319,7 +1317,7 @@ struct RemoteWebSocketSetupView: View {
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 12)
                             .contentShape(Capsule())
-                            .glassEffect(.regular.tint(.darkNavyBlue).interactive(), in: .capsule)
+                            .cwGlass(.regular.tint(.darkNavyBlue).interactive(), in: .capsule)
                     }
                     .buttonStyle(.plain)
 
@@ -1343,7 +1341,7 @@ struct RemoteWebSocketSetupView: View {
                                 .padding(.horizontal, 14)
                                 .padding(.vertical, 12)
                                 .contentShape(Capsule())
-                                .glassEffect(.regular.interactive(), in: .capsule)
+                                .cwGlass(.regular.interactive(), in: .capsule)
                         }
                         .buttonStyle(.plain)
                         .disabled(inputRoomCode.count != 6)
@@ -1351,7 +1349,7 @@ struct RemoteWebSocketSetupView: View {
                     }
                 }
                 .padding()
-                .glassEffect(.regular.interactive(), in: .rect(cornerRadius: PlayerPreset.cardCornerRadius))
+                .cwGlass(.regular.interactive(), in: .rect(cornerRadius: PlayerPreset.cardCornerRadius))
             }
         }
     }
@@ -1386,7 +1384,7 @@ struct RoomLobbyView: View {
                     .foregroundColor(.red)
             }
             .padding(10)
-            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: PlayerPreset.cardCornerRadius))
+            .cwGlass(.regular.interactive(), in: .rect(cornerRadius: PlayerPreset.cardCornerRadius))
 
             HStack(spacing: 8) {
                 TextField("我的玩家昵称", text: $profile.myNickname)
@@ -1440,7 +1438,7 @@ struct RoomLobbyView: View {
                     .tint(Color.darkNavyBlue)
                 }
                 .padding(10)
-                .glassEffect(.regular.interactive(), in: .rect(cornerRadius: PlayerPreset.cardCornerRadius))
+                .cwGlass(.regular.interactive(), in: .rect(cornerRadius: PlayerPreset.cardCornerRadius))
             }
             
             VStack(spacing: 8) {
@@ -1521,7 +1519,7 @@ struct RoomLobbyView: View {
                 .cornerRadius(PlayerPreset.cardCornerRadius - 4)
             }
             .padding(8)
-            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: PlayerPreset.cardCornerRadius))
+            .cwGlass(.regular.interactive(), in: .rect(cornerRadius: PlayerPreset.cardCornerRadius))
             
             if isHost {
                 if !game.isOnlineMultiplayer || (game.activeOnlineMode == .remoteWS && wsManager.isHost) {
@@ -1558,7 +1556,7 @@ struct RoomLobbyView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 12)
                     .contentShape(Capsule())
-                    .glassEffect(.regular.tint(game.canStartGame ? .darkNavyBlue : .gray).interactive(), in: .capsule)
+                    .cwGlass(.regular.tint(game.canStartGame ? .darkNavyBlue : .gray).interactive(), in: .capsule)
                 }
                 .buttonStyle(.plain)
                 .opacity(game.canStartGame ? 1.0 : 0.4)
@@ -1625,7 +1623,7 @@ private struct AnalyzerSetupView: View {
                 .tint(.darkNavyBlue)
             }
             .padding(12)
-            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: PlayerPreset.cardCornerRadius))
+            .cwGlass(.regular.interactive(), in: .rect(cornerRadius: PlayerPreset.cardCornerRadius))
 
             VStack(alignment: .leading, spacing: 10) {
                 Text("我方棋子")
@@ -1639,7 +1637,7 @@ private struct AnalyzerSetupView: View {
                 .tint(selfColor == 0 ? .red : .blue)
             }
             .padding(12)
-            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: PlayerPreset.cardCornerRadius))
+            .cwGlass(.regular.interactive(), in: .rect(cornerRadius: PlayerPreset.cardCornerRadius))
 
             Button {
                 Haptics.shared.lightImpact()
@@ -1651,7 +1649,7 @@ private struct AnalyzerSetupView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 12)
                     .contentShape(Capsule())
-                    .glassEffect(.regular.tint(.darkNavyBlue).interactive(), in: .capsule)
+                    .cwGlass(.regular.tint(.darkNavyBlue).interactive(), in: .capsule)
             }
             .buttonStyle(.plain)
         }
@@ -1698,7 +1696,7 @@ private struct AnalyzerBoardView: View {
             }
         }
         .padding(border)
-        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: PlayerPreset.cardCornerRadius))
+        .cwGlass(.regular.interactive(), in: .rect(cornerRadius: PlayerPreset.cardCornerRadius))
         .frame(width: side * CGFloat(boardSize) + gap * CGFloat(boardSize - 1) + border * 2,
                height: side * CGFloat(boardSize) + gap * CGFloat(boardSize - 1) + border * 2)
     }
@@ -1736,7 +1734,7 @@ private struct AnalyzerToolPanel: View {
                     .foregroundStyle(.white)
             }
             .frame(maxWidth: .infinity, minHeight: compact ? 40 : 38)
-            .glassEffect(.regular.interactive().tint(selected ? color.opacity(0.20) : .clear), in: .rect(cornerRadius: 10))
+            .cwGlass(.regular.interactive().tint(selected ? color.opacity(0.20) : .clear), in: .rect(cornerRadius: 10))
             .contentShape(RoundedRectangle(cornerRadius: 10))
         }
         .buttonStyle(.plain)
@@ -1757,7 +1755,7 @@ private struct AnalyzerToolPanel: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: compact ? 46 : 44)
                 .contentShape(Capsule())
-                .glassEffect(.regular.interactive().tint(.darkNavyBlue), in: .capsule)
+                .cwGlass(.regular.interactive().tint(.darkNavyBlue), in: .capsule)
         }
         .buttonStyle(.plain)
         .disabled(isThinking || (isStarted && !isPaused))
@@ -1777,7 +1775,7 @@ private struct AnalyzerToolPanel: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: compact ? 46 : 44)
                 .contentShape(Capsule())
-                .glassEffect(.regular.interactive(), in: .capsule)
+                .cwGlass(.regular.interactive(), in: .capsule)
         }
         .buttonStyle(.plain)
         .disabled(!isStarted || isPaused)
@@ -1811,13 +1809,13 @@ private struct AnalyzerToolPanel: View {
                         .foregroundStyle(.white)
                         .frame(maxWidth: .infinity, minHeight: compact ? 40 : 38)
                         .contentShape(Capsule())
-                        .glassEffect(.regular.interactive().tint(brush == .eraser ? .gray.opacity(0.35) : .clear), in: .capsule)
+                        .cwGlass(.regular.interactive().tint(brush == .eraser ? .gray.opacity(0.35) : .clear), in: .capsule)
                 }
                 .buttonStyle(.plain)
                 .disabled(isLocked)
             }
             .padding(compact ? 8 : 12)
-            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: PlayerPreset.cardCornerRadius))
+            .cwGlass(.regular.interactive(), in: .rect(cornerRadius: PlayerPreset.cardCornerRadius))
             .opacity(isLocked ? 0.52 : 1)
 
             if compact {
@@ -1842,7 +1840,7 @@ private struct AnalyzerToolPanel: View {
                     .frame(maxWidth: .infinity)
                     .frame(height: compact ? 46 : 44)
                     .contentShape(Rectangle())
-                    .glassEffect(.regular.interactive(), in: .capsule)
+                    .cwGlass(.regular.interactive(), in: .capsule)
             }
             .buttonStyle(.plain)
             .disabled(isThinking || (isStarted && !isPaused))
@@ -1860,7 +1858,7 @@ private struct AnalyzerToolPanel: View {
                     .frame(maxWidth: .infinity)
                     .frame(height: compact ? 46 : 44)
                     .contentShape(Rectangle())
-                    .glassEffect(.regular.interactive(), in: .capsule)
+                    .cwGlass(.regular.interactive(), in: .capsule)
             }
             .buttonStyle(.plain)
             .disabled(!canUndo || isThinking)
@@ -2153,7 +2151,7 @@ private struct AnalyzerPlayView: View {
             Image(systemName: icon).font(.title3).foregroundStyle(.white)
                 .frame(width: 44, height: 44)
                 .contentShape(Circle())
-                .glassEffect(.regular.interactive(), in: .circle)
+                .cwGlass(.regular.interactive(), in: .circle)
         }
         .buttonStyle(.plain)
     }
@@ -2190,7 +2188,7 @@ private struct AnalyzerPlayView: View {
                             .font(.subheadline.bold()).foregroundStyle(.white)
                             .frame(maxWidth: 320).frame(height: 44)
                             .contentShape(Capsule())
-                            .glassEffect(.regular.interactive().tint(.darkNavyBlue), in: .capsule)
+                            .cwGlass(.regular.interactive().tint(.darkNavyBlue), in: .capsule)
                     }
                     .buttonStyle(.plain)
                     .disabled(isThinking || replaySideToMove == nil)
@@ -2206,7 +2204,7 @@ private struct AnalyzerPlayView: View {
                         .font(.subheadline.bold()).foregroundStyle(.white)
                         .frame(maxWidth: 320).frame(height: 44)
                         .contentShape(Capsule())
-                        .glassEffect(.regular.interactive(), in: .capsule)
+                        .cwGlass(.regular.interactive(), in: .capsule)
                 }
                 .buttonStyle(.plain)
             }
@@ -2282,14 +2280,14 @@ private struct AnalyzerPlayView: View {
                 }
             }
         }
-        .onChange(of: importedArchive?.id) { _, _ in
+        .cwOnChange(of: importedArchive?.id) { _, _ in
             if let archive = importedArchive {
                 replayLine = nil
                 onReplayLine = false
                 loadArchiveIntoAnalyzer(archive)
             }
         }
-        .onChange(of: importedReplay?.id) { _, _ in
+        .cwOnChange(of: importedReplay?.id) { _, _ in
             if let replay = importedReplay { loadReplay(replay) }
         }
         .onAppear {
@@ -2326,8 +2324,7 @@ struct StartMenuView: View {
     @State private var partyNavigationPath: [StartMenuDestination] = []
     @State private var analyzerNavigationPath: [StartMenuDestination] = []
     @State private var showPhotoPicker = false
-    @State private var selectedPhotosItem: PhotosPickerItem?
-    @State private var analyzerBoardSize = {
+        @State private var analyzerBoardSize = {
         let value = UserDefaults.standard.integer(forKey: "CW_Analyzer_BoardSize")
         return (5...12).contains(value) ? value : 6
     }()
@@ -2529,7 +2526,7 @@ struct StartMenuView: View {
 
     @ToolbarContentBuilder
     private var gameToolbar: some ToolbarContent {
-        ToolbarItem(placement: .topBarLeading) {
+        ToolbarItem(placement: .navigationBarLeading) {
             Button(action: leaveGame) {
                 Label("返回", systemImage: "chevron.left")
             }
@@ -2552,7 +2549,7 @@ struct StartMenuView: View {
                 .fixedSize()
             }
         }
-        ToolbarItem(placement: .topBarTrailing) {
+        ToolbarItem(placement: .navigationBarTrailing) {
             Button { game.showControlSheet = true } label: {
                 Image(systemName: "gearshape.fill")
             }
@@ -2588,14 +2585,9 @@ struct StartMenuView: View {
         return true
     }
 
-    private func loadSelectedBackground(_ item: PhotosPickerItem?) {
-        guard let item else { return }
-        Task {
-            if let data = try? await item.loadTransferable(type: Data.self),
-               let image = UIImage(data: data) {
-                await MainActor.run { game.saveCustomBackground(image) }
-            }
-        }
+    private func loadSelectedBackground(_ data: Data) {
+        guard let image = UIImage(data: data) else { return }
+        game.saveCustomBackground(image)
     }
 
     @ViewBuilder
@@ -2607,7 +2599,7 @@ struct StartMenuView: View {
                          onExit: leaveGame)
                 .navigationBarBackButtonHidden(true)
                 .navigationBarTitleDisplayMode(.inline)
-                .toolbarBackground(.visible, for: .navigationBar)
+                .cwNavigationBarBackgroundVisible()
                 .toolbar { gameToolbar }
         case .analyzerPlay:
             AnalyzerPlayView(game: game, boardSize: analyzerBoardSize,
@@ -2620,33 +2612,31 @@ struct StartMenuView: View {
     }
 
     private var duelNavigation: some View {
-        NavigationStack(path: $duelNavigationPath) {
+        CWPathStack(path: $duelNavigationPath) {
             duelTab
                 .background(background)
                 .navigationBarTitleDisplayMode(.inline)
-                .toolbarBackground(.visible, for: .navigationBar)
+                .cwNavigationBarBackgroundVisible()
                 .toolbar { setupToolbar }
-                .navigationDestination(for: StartMenuDestination.self) { destinationView($0) }
-        }
-        .toolbarVisibility(duelNavigationPath.last == .gamePlay ? .hidden : .visible, for: .tabBar)
+        } destination: { destinationView($0) }
+        .cwTabBarHidden(duelNavigationPath.last == .gamePlay)
         .animation(.easeInOut(duration: 0.32), value: duelNavigationPath.last == .gamePlay)
     }
 
     private var partyNavigation: some View {
-        NavigationStack(path: $partyNavigationPath) {
+        CWPathStack(path: $partyNavigationPath) {
             partyTab
                 .background(background)
                 .navigationBarTitleDisplayMode(.inline)
-                .toolbarBackground(.visible, for: .navigationBar)
+                .cwNavigationBarBackgroundVisible()
                 .toolbar { setupToolbar }
-                .navigationDestination(for: StartMenuDestination.self) { destinationView($0) }
-        }
-        .toolbarVisibility(partyNavigationPath.last == .gamePlay ? .hidden : .visible, for: .tabBar)
+        } destination: { destinationView($0) }
+        .cwTabBarHidden(partyNavigationPath.last == .gamePlay)
         .animation(.easeInOut(duration: 0.32), value: partyNavigationPath.last == .gamePlay)
     }
 
     private var analyzerNavigation: some View {
-        NavigationStack(path: $analyzerNavigationPath) {
+        CWPathStack(path: $analyzerNavigationPath) {
             AnalyzerLandingView(game: game,
                                 boardSize: $analyzerBoardSize,
                                 selfColor: $analyzerSelfColor,
@@ -2654,11 +2644,10 @@ struct StartMenuView: View {
                                 onImportReplay: importReplayToAnalyzer)
                 .background(background)
                 .navigationBarTitleDisplayMode(.inline)
-                .toolbarBackground(.visible, for: .navigationBar)
+                .cwNavigationBarBackgroundVisible()
                 .toolbar { setupToolbar }
-                .navigationDestination(for: StartMenuDestination.self) { destinationView($0) }
-        }
-        .toolbarVisibility(analyzerNavigationPath.isEmpty ? .visible : .hidden, for: .tabBar)
+        } destination: { destinationView($0) }
+        .cwTabBarHidden(!analyzerNavigationPath.isEmpty)
         .animation(.easeInOut(duration: 0.32), value: analyzerNavigationPath.isEmpty)
     }
 
@@ -2670,7 +2659,7 @@ struct StartMenuView: View {
                 .tabItem { Label("对弈", systemImage: "circle.grid.3x3.fill") }
                 .tag(0)
             partyNavigation
-                .tabItem { Label("派对", systemImage: "party.popper.fill") }
+                .tabItem { Label("派对", systemImage: UIImage(systemName: "party.popper.fill") != nil ? "party.popper.fill" : "sparkles") }
                 .tag(1)
             analyzerNavigation
                 .tabItem { Label("分析器", systemImage: "wrench.and.screwdriver.fill") }
@@ -2681,18 +2670,18 @@ struct StartMenuView: View {
         }
         .background(Color.clear)
         .overlay(alignment: .top) { AccountOverlay() }
-        .onChange(of: accountStore.roomRequest) { _, request in
+        .cwOnChange(of: accountStore.roomRequest) { _, request in
             guard let request else { return }
             accountStore.roomRequest = nil
             handleAccountRoomRequest(request)
         }
-        .onChange(of: scenePhaseForAccount) { _, phase in
+        .cwOnChange(of: scenePhaseForAccount) { _, phase in
             if phase == .active, accountStore.isLoggedIn, !accountStore.gameActive { Task { await accountStore.pollOnce() } }
         }
-        .onChange(of: game.isGameInPlay) { _, _ in
+        .cwOnChange(of: game.isGameInPlay) { _, _ in
             accountStore.gameActive = game.isGameInPlay && game.winnerIndex == nil
         }
-        .onChange(of: game.winnerIndex) { _, _ in
+        .cwOnChange(of: game.winnerIndex) { _, _ in
             accountStore.gameActive = game.isGameInPlay && game.winnerIndex == nil
         }
     }
@@ -2736,14 +2725,14 @@ struct StartMenuView: View {
 
     @ToolbarContentBuilder
     private var setupToolbar: some ToolbarContent {
-        ToolbarItem(placement: .topBarLeading) {
+        ToolbarItem(placement: .navigationBarLeading) {
             Button { game.showArchivePickerSheet = true } label: {
                 Image(systemName: "square.and.arrow.down")
                     .foregroundStyle(.white)
             }
             .accessibilityLabel("导入存档")
         }
-        ToolbarItem(placement: .topBarTrailing) {
+        ToolbarItem(placement: .navigationBarTrailing) {
             Menu {
                 Button { showPhotoPicker = true } label: {
                     Label("从相册选择背景", systemImage: "photo.on.rectangle")
@@ -2765,49 +2754,48 @@ struct StartMenuView: View {
     private var tabsWithCorePreferences: some View {
         setupTabs
             .onAppear(perform: restoreSetupPreferences)
-            .onChange(of: selectedTab) { oldValue, newValue in
+            .cwOnChange(of: selectedTab) { oldValue, newValue in
                 handleTabChange(from: oldValue, to: newValue)
             }
-            .onChange(of: duelBoardSize) { _, value in save(value, forKey: "CW_Duel_BoardSize") }
-            .onChange(of: duelPlayerOneType) { _, value in save(value, forKey: "CW_Duel_PlayerOne") }
-            .onChange(of: duelPlayerTwoType) { _, value in save(value, forKey: "CW_Duel_PlayerTwo") }
+            .cwOnChange(of: duelBoardSize) { _, value in save(value, forKey: "CW_Duel_BoardSize") }
+            .cwOnChange(of: duelPlayerOneType) { _, value in save(value, forKey: "CW_Duel_PlayerOne") }
+            .cwOnChange(of: duelPlayerTwoType) { _, value in save(value, forKey: "CW_Duel_PlayerTwo") }
     }
 
     private var tabsWithPartyPreferences: some View {
         tabsWithCorePreferences
-            .onChange(of: partyBoardSize) { _, value in save(value, forKey: "CW_Party_BoardSize") }
-            .onChange(of: game.boardSize) { _, value in
+            .cwOnChange(of: partyBoardSize) { _, value in save(value, forKey: "CW_Party_BoardSize") }
+            .cwOnChange(of: game.boardSize) { _, value in
                 guard selectedTab == 1 else { return }
                 partyBoardSize = value
                 save(value, forKey: "CW_Party_BoardSize")
             }
-            .onChange(of: game.playerTypes) { _, value in savePartyPlayerTypes(value) }
-            .onChange(of: selectedPartyMode) { _, value in save(value, forKey: "CW_SelectedPartyMode") }
+            .cwOnChange(of: game.playerTypes) { _, value in savePartyPlayerTypes(value) }
+            .cwOnChange(of: selectedPartyMode) { _, value in save(value, forKey: "CW_SelectedPartyMode") }
     }
 
     private var tabsWithAnalyzerPreferences: some View {
         tabsWithPartyPreferences
-            .onChange(of: analyzerBoardSize) { _, value in save(value, forKey: "CW_Analyzer_BoardSize") }
-            .onChange(of: analyzerSelfColor) { _, value in save(value, forKey: "CW_Analyzer_SelfColor") }
+            .cwOnChange(of: analyzerBoardSize) { _, value in save(value, forKey: "CW_Analyzer_BoardSize") }
+            .cwOnChange(of: analyzerSelfColor) { _, value in save(value, forKey: "CW_Analyzer_SelfColor") }
             .onDisappear { game.flushSetupPreferences() }
     }
 
     private var tabsWithPickersAndSheets: some View {
         tabsWithAnalyzerPreferences
-            .photosPicker(isPresented: $showPhotoPicker, selection: $selectedPhotosItem, matching: .images)
+            .cwPhotoPicker(isPresented: $showPhotoPicker) { loadSelectedBackground($0) }
             .sheet(isPresented: $game.showArchivePickerSheet) {
                 ArchivePickerSheet(game: game, unsupportedMessage: $unsupportedArchiveMessage,
                                    onSelect: handleArchiveSelection)
             }
-            .onChange(of: selectedPhotosItem) { _, item in loadSelectedBackground(item) }
     }
 
     var body: some View {
         tabsWithPickersAndSheets
-            .onChange(of: game.shouldNavigateToGame) { _, shouldNavigate in
+            .cwOnChange(of: game.shouldNavigateToGame) { _, shouldNavigate in
                 if shouldNavigate { openGame() }
             }
-            .onChange(of: matchRecorder.analyzerImportID) { _, id in
+            .cwOnChange(of: matchRecorder.analyzerImportID) { _, id in
                 guard let id else { return }
                 matchRecorder.analyzerImportID = nil
                 if let replay = matchRecorder.replay(for: id) { importReplayToAnalyzer(replay) }
@@ -2843,7 +2831,7 @@ private struct AnalyzerLandingView: View {
                 }
                 .frame(maxWidth: .infinity, minHeight: proxy.size.height)
             }
-            .scrollBounceBehavior(.basedOnSize)
+            .cwScrollBounceBasedOnSize()
         }
         .background(Color.clear)
     }
@@ -2881,7 +2869,7 @@ private struct RecentGamesCard: View {
             Button { onImport(replay) } label: {
                 Text("导入分析器").font(.caption.bold()).foregroundStyle(.white)
                     .padding(.horizontal, 10).frame(height: 32)
-                    .glassEffect(.regular.interactive().tint(.darkNavyBlue), in: .capsule)
+                    .cwGlass(.regular.interactive().tint(.darkNavyBlue), in: .capsule)
             }
             .buttonStyle(.plain)
             .disabled(!replay.isAnalyzerImportable)
@@ -2914,7 +2902,7 @@ private struct RecentGamesCard: View {
             }
         }
         .padding(12)
-        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: PlayerPreset.cardCornerRadius))
+        .cwGlass(.regular.interactive(), in: .rect(cornerRadius: PlayerPreset.cardCornerRadius))
     }
 }
 
@@ -2966,7 +2954,7 @@ struct RandomPlayerWheelOverlay: View {
                 .padding(.horizontal)
             }
             .padding(28)
-            .glassEffect(.regular, in: .rect(cornerRadius: PlayerPreset.cardCornerRadius))
+            .cwGlass(.regular, in: .rect(cornerRadius: PlayerPreset.cardCornerRadius))
             .frame(maxWidth: 380)
             .padding(.horizontal, 20)
         }
@@ -3104,13 +3092,12 @@ struct GamePlayView: View {
                                 Image(systemName: "arrow.clockwise")
                                 Text("再来一局")
                             }
-                            .font(.subheadline)
-                            .bold()
+                            .font(.subheadline.bold())
                             .foregroundColor(.white)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 12)
                             .contentShape(Capsule())
-                            .glassEffect(.regular.tint(.darkNavyBlue).interactive(), in: .capsule)
+                            .cwGlass(.regular.tint(.darkNavyBlue).interactive(), in: .capsule)
                         }
                         .buttonStyle(.plain)
                         
@@ -3121,13 +3108,13 @@ struct GamePlayView: View {
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 12)
                                 .contentShape(Capsule())
-                                .glassEffect(.regular.interactive(), in: .capsule)
+                                .cwGlass(.regular.interactive(), in: .capsule)
                         }
                         .buttonStyle(.plain)
                     }
                 }
                 .padding(28)
-                .glassEffect(.regular, in: .rect(cornerRadius: PlayerPreset.cardCornerRadius))
+                .cwGlass(.regular, in: .rect(cornerRadius: PlayerPreset.cardCornerRadius))
                 .frame(maxWidth: 420)
                 .padding(.horizontal, 20)
                 .transition(.scale.combined(with: .opacity))
@@ -3162,7 +3149,7 @@ struct PlayerTakeoverSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var showSavedToast: Bool = false
     var body: some View {
-        NavigationStack {
+        CWNavigationStack {
             List {
                 if wsManager.isConnected {
                     Section(header: Text("我的联机昵称")) {
@@ -3246,7 +3233,7 @@ struct PlayerTakeoverSheet: View {
                 Button("完成") { dismiss() }
             }
         }
-        .presentationBackground(.thinMaterial)
+        .cwPresentationBackgroundThinMaterial()
     }
 }
 
@@ -3260,7 +3247,7 @@ struct ArchivePickerSheet: View {
     @State private var archives: [GameSaveArchive] = []
     
     var body: some View {
-        NavigationStack {
+        CWNavigationStack {
             List {
                 if archives.isEmpty {
                     Text("暂无保存的历史棋局存档")
@@ -3327,7 +3314,7 @@ struct ArchivePickerSheet: View {
                 Text(unsupportedMessage ?? "")
             }
         }
-        .presentationBackground(.thinMaterial)
+        .cwPresentationBackgroundThinMaterial()
     }
 }
 
@@ -3379,7 +3366,7 @@ struct ContentView: View {
                 )
             }
         }
-        .onChange(of: scenePhase) { _, phase in
+        .cwOnChange(of: scenePhase) { _, phase in
             if phase == .active {
                 game.resumeRemoteRoomIfNeeded()
             }
