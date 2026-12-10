@@ -1072,6 +1072,7 @@ final class GameModel: ObservableObject {
                 withAnimation(.easeOut(duration: 0.16)) {
                     for i in flyingOrbs.indices {
                         flyingOrbs[i].arrived = true
+                        flyingOrbs[i].arrivedAt = Date()
                     }
                 }
                 try await Task.sleep(nanoseconds: 165_000_000)

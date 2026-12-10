@@ -21,6 +21,13 @@ final class PerformanceSettings: ObservableObject {
         didSet { UserDefaults.standard.set(lowPowerMode, forKey: Self.overrideKey) }
     }
 
+    private static let fpsCapKey = "CW_FPSCap30"
+
+    /// 30fps 限制器：手动开关，默认关，跟流畅模式互不影响。
+    @Published var fpsCap30: Bool = UserDefaults.standard.bool(forKey: "CW_FPSCap30") {
+        didSet { UserDefaults.standard.set(fpsCap30, forKey: Self.fpsCapKey) }
+    }
+
     private init() {
         if UserDefaults.standard.object(forKey: Self.overrideKey) != nil {
             lowPowerMode = UserDefaults.standard.bool(forKey: Self.overrideKey)

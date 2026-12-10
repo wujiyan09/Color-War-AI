@@ -147,6 +147,7 @@ struct FlyingOrb: Identifiable, Sendable {
     let toRow: Int
     let toColumn: Int
     var arrived: Bool = false
+    var arrivedAt: Date? = nil   // 30fps 限制器自己插值用
 }
 
 struct IdentifiableInt: Identifiable {
@@ -651,6 +652,26 @@ struct BoardView: View {
         return Array(active.suffix(from: mid))
     }
     
+    @ViewBuilder
+    private func flyingOrbPiece(_ orb: FlyingOrb, side: CGFloat) -> some View {
+        if perf.lowPowerMode {
+            LitePieceView(color: game.colors[safe: orb.player] ?? .gray,
+                          emoji: game.emojis[safe: orb.player] ?? nil,
+                          count: 1, size: max(8, side * 0.40))
+        } else {
+            PieceView(color: game.colors[safe: orb.player] ?? .gray,
+                      emoji: game.emojis[safe: orb.player] ?? nil,
+                      count: 1, size: max(8, side * 0.40))
+        }
+    }
+
+    /// 0.16 秒 easeOut，跟原来的 withAnimation(.easeOut(duration: 0.16)) 一样长。
+    static func cappedProgress(_ orb: FlyingOrb, now: Date) -> CGFloat {
+        guard orb.arrived, let start = orb.arrivedAt else { return 0 }
+        let p = min(1, max(0, now.timeIntervalSince(start) / 0.16))
+        return CGFloat(1 - (1 - p) * (1 - p))
+    }
+
     var body: some View {
         GeometryReader { proxy in
             let showPlayerIndicators = proxy.size.width > proxy.size.height
@@ -703,30 +724,50 @@ struct BoardView: View {
                     }
                     .padding(innerBorderPadding)
                     
-                    ForEach(game.flyingOrbs) { orb in
-                        Group {
-                            if perf.lowPowerMode {
-                                LitePieceView(
-                                    color: game.colors[safe: orb.player] ?? .gray,
-                                    emoji: game.emojis[safe: orb.player] ?? nil,
-                                    count: 1,
-                                    size: max(8, side * 0.40)
-                                )
-                            } else {
-                                PieceView(
-                                    color: game.colors[safe: orb.player] ?? .gray,
-                                    emoji: game.emojis[safe: orb.player] ?? nil,
-                                    count: 1,
-                                    size: max(8, side * 0.40)
-                                )
+                    if perf.fpsCap30 {
+                        // 30fps 限制器：飞出去的棋子由 TimelineView 每 1/30 秒算一次位置，不走 SwiftUI 的 60fps 动画。
+                        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: game.flyingOrbs.isEmpty)) { timeline in
+                            ZStack(alignment: .topLeading) {
+                                ForEach(game.flyingOrbs) { orb in
+                                    let t = Self.cappedProgress(orb, now: timeline.date)
+                                    flyingOrbPiece(orb, side: side)
+                                        .position(
+                                            x: innerBorderPadding + side / 2 + (CGFloat(orb.fromColumn) + CGFloat(orb.toColumn - orb.fromColumn) * t) * (side + gap),
+                                            y: innerBorderPadding + side / 2 + (CGFloat(orb.fromRow) + CGFloat(orb.toRow - orb.fromRow) * t) * (side + gap)
+                                        )
+                                }
                             }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                         }
-                        .position(
-                            x: innerBorderPadding + side / 2 + CGFloat(orb.arrived ? orb.toColumn : orb.fromColumn) * (side + gap),
-                            y: innerBorderPadding + side / 2 + CGFloat(orb.arrived ? orb.toRow : orb.fromRow) * (side + gap)
-                        )
+                        .transaction { $0.animation = nil }
                         .zIndex(10)
                         .allowsHitTesting(false)
+                    } else {
+                        ForEach(game.flyingOrbs) { orb in
+                            Group {
+                                if perf.lowPowerMode {
+                                    LitePieceView(
+                                        color: game.colors[safe: orb.player] ?? .gray,
+                                        emoji: game.emojis[safe: orb.player] ?? nil,
+                                        count: 1,
+                                        size: max(8, side * 0.40)
+                                    )
+                                } else {
+                                    PieceView(
+                                        color: game.colors[safe: orb.player] ?? .gray,
+                                        emoji: game.emojis[safe: orb.player] ?? nil,
+                                        count: 1,
+                                        size: max(8, side * 0.40)
+                                    )
+                                }
+                            }
+                            .position(
+                                x: innerBorderPadding + side / 2 + CGFloat(orb.arrived ? orb.toColumn : orb.fromColumn) * (side + gap),
+                                y: innerBorderPadding + side / 2 + CGFloat(orb.arrived ? orb.toRow : orb.fromRow) * (side + gap)
+                            )
+                            .zIndex(10)
+                            .allowsHitTesting(false)
+                        }
                     }
                 }
                 .cwBoardSurface(lite: perf.lowPowerMode, cornerRadius: PlayerPreset.cardCornerRadius)
@@ -3263,6 +3304,10 @@ struct PlayerTakeoverSheet: View {
                                      ? "已按这台设备自动打开。棋子爆开和变化动画照常逐步播放，只去掉毛玻璃、渐变和背景颜色变化。"
                                      : "给旧设备用。棋子爆开和变化动画照常逐步播放，只去掉毛玻璃、渐变和背景颜色变化。")) {
                     Toggle("流畅模式（旧设备）", isOn: $perf.lowPowerMode)
+                }
+
+                Section(footer: Text("把棋子爆开时飞出去的动画限制在每秒 30 帧。默认关闭，跟流畅模式分开。")) {
+                    Toggle("30fps 限制", isOn: $perf.fpsCap30)
                 }
             }
             .navigationTitle("对局控制面板")
