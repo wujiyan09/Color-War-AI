@@ -633,6 +633,7 @@ struct PlayerProgressOrbView: View {
 
 struct BoardView: View {
     @ObservedObject var game: GameModel
+    @ObservedObject private var perf = PerformanceSettings.shared
     let onBoardDimensionCalculated: (CGFloat) -> Void
     
     private let gap: CGFloat = 3
@@ -685,7 +686,8 @@ struct BoardView: View {
                                         cell: cell,
                                         color: cell.owner.flatMap { game.colors[safe: $0] },
                                         emoji: cell.owner.flatMap { game.emojis[safe: $0] ?? nil },
-                                        active: game.emphasizedCells.contains(index)
+                                        active: game.emphasizedCells.contains(index),
+                                        lite: perf.lowPowerMode
                                     )
                                     .equatable()
                                     .frame(width: max(0, side), height: max(0, side))
@@ -702,12 +704,23 @@ struct BoardView: View {
                     .padding(innerBorderPadding)
                     
                     ForEach(game.flyingOrbs) { orb in
-                        PieceView(
-                            color: game.colors[safe: orb.player] ?? .gray,
-                            emoji: game.emojis[safe: orb.player] ?? nil,
-                            count: 1,
-                            size: max(8, side * 0.40)
-                        )
+                        Group {
+                            if perf.lowPowerMode {
+                                LitePieceView(
+                                    color: game.colors[safe: orb.player] ?? .gray,
+                                    emoji: game.emojis[safe: orb.player] ?? nil,
+                                    count: 1,
+                                    size: max(8, side * 0.40)
+                                )
+                            } else {
+                                PieceView(
+                                    color: game.colors[safe: orb.player] ?? .gray,
+                                    emoji: game.emojis[safe: orb.player] ?? nil,
+                                    count: 1,
+                                    size: max(8, side * 0.40)
+                                )
+                            }
+                        }
                         .position(
                             x: innerBorderPadding + side / 2 + CGFloat(orb.arrived ? orb.toColumn : orb.fromColumn) * (side + gap),
                             y: innerBorderPadding + side / 2 + CGFloat(orb.arrived ? orb.toRow : orb.fromRow) * (side + gap)
@@ -716,7 +729,7 @@ struct BoardView: View {
                         .allowsHitTesting(false)
                     }
                 }
-                .cwGlass(.regular.interactive(), in: .rect(cornerRadius: PlayerPreset.cardCornerRadius))
+                .cwBoardSurface(lite: perf.lowPowerMode, cornerRadius: PlayerPreset.cardCornerRadius)
                 .frame(width: actualBoardDimension, height: actualBoardDimension)
                 
                 if showPlayerIndicators {
@@ -744,9 +757,10 @@ struct CellView: View, Equatable {
     let color: Color?
     let emoji: String?
     let active: Bool
+    var lite: Bool = false
     
     static func == (lhs: CellView, rhs: CellView) -> Bool {
-        lhs.cell == rhs.cell && lhs.color == rhs.color && lhs.emoji == rhs.emoji && lhs.active == rhs.active
+        lhs.cell == rhs.cell && lhs.color == rhs.color && lhs.emoji == rhs.emoji && lhs.active == rhs.active && lhs.lite == rhs.lite
     }
     
     var body: some View {
@@ -760,14 +774,25 @@ struct CellView: View, Equatable {
                     )
                 
                 if cell.count > 0 {
-                    PieceView(
-                        color: color ?? .clear,
-                        emoji: emoji,
-                        count: cell.count,
-                        size: proxy.size.width * 0.76
-                    )
-                    .scaleEffect(active ? 1.09 : 1.0)
-                    .transition(.scale.combined(with: .opacity))
+                    if lite {
+                        LitePieceView(
+                            color: color ?? .clear,
+                            emoji: emoji,
+                            count: cell.count,
+                            size: proxy.size.width * 0.76
+                        )
+                        .scaleEffect(active ? 1.09 : 1.0)
+                        .transition(.scale.combined(with: .opacity))
+                    } else {
+                        PieceView(
+                            color: color ?? .clear,
+                            emoji: emoji,
+                            count: cell.count,
+                            size: proxy.size.width * 0.76
+                        )
+                        .scaleEffect(active ? 1.09 : 1.0)
+                        .transition(.scale.combined(with: .opacity))
+                    }
                 }
             }
             .animation(.spring(response: 0.21, dampingFraction: 0.62), value: cell.count)
@@ -3004,6 +3029,7 @@ struct RandomPlayerWheelOverlay: View {
 
 struct GamePlayView: View {
     @ObservedObject var game: GameModel
+    @ObservedObject private var perf = PerformanceSettings.shared
     @Binding var isSpinningRandomWheel: Bool
     let onExit: () -> Void
 
@@ -3037,7 +3063,7 @@ struct GamePlayView: View {
                     }
                 }
                 .frame(width: proxy.size.width, height: proxy.size.height)
-                .animation(.easeInOut(duration: 0.45), value: game.currentPlayer)
+                .animation(perf.lowPowerMode ? nil : .easeInOut(duration: 0.45), value: game.currentPlayer)
             }
             .ignoresSafeArea()
             .allowsHitTesting(false)
@@ -3146,6 +3172,7 @@ struct PlayerTakeoverSheet: View {
     @ObservedObject var game: GameModel
     @ObservedObject var profile = PlayerProfile.shared
     @ObservedObject var wsManager = WebSocketNetworkManager.shared
+    @ObservedObject private var perf = PerformanceSettings.shared
     @Environment(\.dismiss) private var dismiss
     @State private var showSavedToast: Bool = false
     var body: some View {
@@ -3225,6 +3252,13 @@ struct PlayerTakeoverSheet: View {
                             }
                         }
                     }
+                }
+
+                Section(header: Text("画面"),
+                        footer: Text(PerformanceSettings.isOldDevice
+                                     ? "已按这台设备自动打开。棋子爆开和变化动画照常逐步播放，只去掉毛玻璃、渐变和背景过渡。"
+                                     : "给旧设备用。棋子爆开和变化动画照常逐步播放，只去掉毛玻璃、渐变和背景过渡。")) {
+                    Toggle("流畅模式（旧设备）", isOn: $perf.lowPowerMode)
                 }
             }
             .navigationTitle("对局控制面板")
