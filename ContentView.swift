@@ -2768,7 +2768,11 @@ struct StartMenuView: View {
                     }
                 }
             } label: {
-                Image(systemName: "photo.badge.plus")
+                // "photo.badge.plus" 是 iOS 16 才有的 SF Symbol，iOS 15 上会显示成空白，按钮就“消失”了。
+                Image(systemName: {
+                    if #available(iOS 16.0, *) { return "photo.badge.plus" }
+                    return "photo"
+                }())
                     .foregroundStyle(.white)
                     .font(.system(size: 16, weight: .medium))
             }
@@ -3047,7 +3051,7 @@ struct GamePlayView: View {
                 ZStack {
                     LinearGradient(
                         colors: [
-                            (game.colors[safe: game.currentPlayer] ?? .blue).opacity(0.35),
+                            (perf.lowPowerMode ? Color.blue : (game.colors[safe: game.currentPlayer] ?? .blue)).opacity(0.35),
                             Color(red: 0.025, green: 0.055, blue: 0.14)
                         ],
                         startPoint: .top,
@@ -3256,8 +3260,8 @@ struct PlayerTakeoverSheet: View {
 
                 Section(header: Text("画面"),
                         footer: Text(PerformanceSettings.isOldDevice
-                                     ? "已按这台设备自动打开。棋子爆开和变化动画照常逐步播放，只去掉毛玻璃、渐变和背景过渡。"
-                                     : "给旧设备用。棋子爆开和变化动画照常逐步播放，只去掉毛玻璃、渐变和背景过渡。")) {
+                                     ? "已按这台设备自动打开。棋子爆开和变化动画照常逐步播放，只去掉毛玻璃、渐变和背景颜色变化。"
+                                     : "给旧设备用。棋子爆开和变化动画照常逐步播放，只去掉毛玻璃、渐变和背景颜色变化。")) {
                     Toggle("流畅模式（旧设备）", isOn: $perf.lowPowerMode)
                 }
             }
