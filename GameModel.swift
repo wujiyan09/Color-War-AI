@@ -77,7 +77,11 @@ final class GameModel: ObservableObject {
     @Published var showControlSheet: Bool = false
     @Published var showArchivePickerSheet: Bool = false
     @Published var flyingOrbs: [FlyingOrb] = []
-    @Published var emphasizedCells: Set<Int> = []
+    @Published var emphasizedCells: Set<Int> = [] {
+        didSet { emphasisChangedAt = Date() }
+    }
+    /// 流畅模式 Canvas 棋盘用来算弹跳缩放的时间点（不触发刷新）。
+    private(set) var emphasisChangedAt: Date = .distantPast
     @Published var showDisconnectedAlert: Bool = false
     /// Guest-side lock while the server reports the host as temporarily disconnected.
     @Published var isWaitingForHost: Bool = false
@@ -1258,6 +1262,8 @@ final class GameModel: ObservableObject {
                     ? "local-\(self.currentGameSessionID.uuidString)" : nil
             )
 
+            // AISolver 是 Sendable struct，calculateBestMove 是 nonisolated async，
+            // 已经在后台线程跑（不占主线程）；这里保持不变，取消也能正常传进搜索。
             if let bestMove = await solver.calculateBestMove() {
                 if !Task.isCancelled {
                     await MainActor.run {

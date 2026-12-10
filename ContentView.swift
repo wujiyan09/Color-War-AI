@@ -552,6 +552,7 @@ extension Color {
 
 struct PlayerProgressOrbView: View {
     @ObservedObject var game: GameModel
+    @ObservedObject private var perf = PerformanceSettings.shared
     let playerIndex: Int
     let size: CGFloat = 46
     
@@ -614,9 +615,9 @@ struct PlayerProgressOrbView: View {
                 }
             }
             .frame(width: size, height: size)
-            .cwGlass(.regular.interactive(), in: .circle)
+            .cwOrbSurface(lite: perf.lowPowerMode, glowColor: isCurrentTurn ? color.opacity(0.8) : .clear)
             .scaleEffect(isCurrentTurn ? 1.15 : 1.0)
-            .shadow(color: isCurrentTurn ? color.opacity(0.8) : .clear, radius: 10, x: 0, y: 0)
+            .cwOrbGlow(lite: perf.lowPowerMode, color: isCurrentTurn ? color.opacity(0.8) : .clear)
             .animation(.spring(response: 0.25, dampingFraction: 0.65), value: isCurrentTurn)
             .animation(.easeInOut(duration: 0.3), value: percent)
             
@@ -696,6 +697,29 @@ struct BoardView: View {
                 }
                 
                 ZStack(alignment: .topLeading) {
+                  if perf.lowPowerMode {
+                    LiteBoardCanvas(
+                        board: game.board, boardSize: game.boardSize,
+                        colors: game.colors, emojis: game.emojis,
+                        emphasized: game.emphasizedCells, emphasisChangedAt: game.emphasisChangedAt,
+                        orbs: game.flyingOrbs,
+                        animating: game.isProcessingCascade || !game.flyingOrbs.isEmpty
+                            || Date().timeIntervalSince(game.emphasisChangedAt) < 0.3,
+                        fps30: perf.fpsCap30,
+                        side: side, gap: gap, padding: innerBorderPadding
+                    )
+                    .frame(width: actualBoardDimension, height: actualBoardDimension)
+                    .contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance: 0).onEnded { value in
+                        let pitch = side + gap
+                        guard pitch > 0, value.translation.width.magnitude < 12, value.translation.height.magnitude < 12 else { return }
+                        let c = Int(((value.location.x - innerBorderPadding) / pitch).rounded(.down))
+                        let r = Int(((value.location.y - innerBorderPadding) / pitch).rounded(.down))
+                        guard (0..<game.boardSize).contains(r), (0..<game.boardSize).contains(c) else { return }
+                        let index = r * game.boardSize + c
+                        if game.playableCells.contains(index) { game.play(row: r, column: c) }
+                    })
+                  } else {
                     VStack(spacing: gap) {
                         ForEach(0..<game.boardSize, id: \.self) { r in
                             HStack(spacing: gap) {
@@ -769,6 +793,7 @@ struct BoardView: View {
                             .allowsHitTesting(false)
                         }
                     }
+                  }
                 }
                 .cwBoardSurface(lite: perf.lowPowerMode, cornerRadius: PlayerPreset.cardCornerRadius)
                 .frame(width: actualBoardDimension, height: actualBoardDimension)
