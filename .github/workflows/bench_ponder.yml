@@ -1,0 +1,113 @@
+name: Bench Ponder
+
+on:
+  push:
+    branches: [ bench-ponder ]
+    paths-ignore: [ 'results/**' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  ios-compile:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile app (no signing, no IPA)
+        run: |
+          set -euo pipefail
+          SCHEME_NAME=$(xcodebuild -list -json | jq -r '(.workspace.schemes // .package.schemes // .project.schemes)[0] // empty')
+          xcodebuild build -scheme "$SCHEME_NAME" -destination 'generic/platform=iOS' -sdk iphoneos -configuration Release \
+            CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO 2>&1 | tail -n 300 | grep -E "error:|warning: .*(Ponder|Nov15DuelSearch|GameModel)|BUILD" || true
+          xcodebuild build -scheme "$SCHEME_NAME" -destination 'generic/platform=iOS' -sdk iphoneos -configuration Release \
+            CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO -quiet
+
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      a: ${{ steps.p.outputs.a }}
+      b: ${{ steps.p.outputs.b }}
+      nb: ${{ steps.p.outputs.nb }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: p
+        run: python3 bench_plan.py >> "$GITHUB_OUTPUT"
+
+  compile-bench:
+    runs-on: ubuntu-latest
+    container: swift:5.10-jammy
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          apt-get update -qq && apt-get install -y -qq python3 >/dev/null
+          python3 bench_prep.py . /tmp/b && swiftc -O /tmp/b/*.swift -o /tmp/benchbin
+          /tmp/benchbin 6 d4 tt 0 2 20261213
+
+  run-a:
+    needs: [plan, compile-bench]
+    runs-on: ubuntu-latest
+    container: swift:5.10-jammy
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.a) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          apt-get update -qq && apt-get install -y -qq python3 >/dev/null
+          python3 bench_prep.py . /tmp/b && swiftc -O /tmp/b/*.swift -o /tmp/benchbin
+      - name: Play
+        run: /tmp/benchbin ${{ matrix.size }} ${{ matrix.setting }} ${{ matrix.variant }} ${{ matrix.g0 }} ${{ matrix.g1 }} 20261213 | tee out-${{ matrix.id }}.jsonl
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: r-${{ github.run_id }}-${{ matrix.id }}
+          path: out-${{ matrix.id }}.jsonl
+
+  run-b:
+    needs: [plan, compile-bench]
+    if: needs.plan.outputs.nb != '0'
+    runs-on: ubuntu-latest
+    container: swift:5.10-jammy
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.b) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          apt-get update -qq && apt-get install -y -qq python3 >/dev/null
+          python3 bench_prep.py . /tmp/b && swiftc -O /tmp/b/*.swift -o /tmp/benchbin
+      - name: Play
+        run: /tmp/benchbin ${{ matrix.size }} ${{ matrix.setting }} ${{ matrix.variant }} ${{ matrix.g0 }} ${{ matrix.g1 }} 20261213 | tee out-${{ matrix.id }}.jsonl
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: r-${{ github.run_id }}-${{ matrix.id }}
+          path: out-${{ matrix.id }}.jsonl
+
+  aggregate:
+    needs: [run-a, run-b]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: bench-ponder
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: r-${{ github.run_id }}-*
+          path: dl
+          merge-multiple: true
+      - run: |
+          python3 bench_aggregate.py | tee -a "$GITHUB_STEP_SUMMARY"
+          git config user.name "bench-bot"; git config user.email "bench-bot@users.noreply.github.com"
+          git add results
+          git commit -m "bench results ${{ github.run_id }}" || true
+          git pull --rebase origin bench-ponder || true
+          git push origin HEAD:bench-ponder
