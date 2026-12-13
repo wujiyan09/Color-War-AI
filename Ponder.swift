@@ -8,7 +8,7 @@ import UIKit
 // - 不改搜索算法、评估、规则：每一步都是用同一个 AISolver、同样的参数算出来的；
 // - 只缓存“完整算完”的结果：被取消的半截搜索一律丢掉；
 // - 关闭时（默认）完全不跑，对局跟以前一模一样；
-// - 只在本机负责走棋的 Bot 上用（本地对弈 / 派对，联机只有房主）；分析器不用。
+// - 只在 对弈（本机双人）里用；派对、联机和分析器都不用。
 
 final class PonderSettings: ObservableObject {
     static let shared = PonderSettings()

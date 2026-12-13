@@ -3325,8 +3325,8 @@ struct PlayerTakeoverSheet: View {
                     }
                 }
 
-                // 预先思考：只给本机负责走棋的 Bot（本地对弈 / 派对；联机只有房主看得到）
-                if !game.isOnlineMultiplayer || wsManager.isHost {
+                // 预先思考：只在 对弈（本机双人）里显示；派对 / 联机不显示
+                if game.gameMode == .duel && !game.isOnlineMultiplayer {
                     Section(header: Text("Bot"),
                             footer: Text("打开后，你思考的时候 Bot 会在后台先把你可能下的每一步之后它要怎么应对算好，轮到它时出棋更快。搜索算法、评估和规则都不变，只是提前算，轮到它时接着往深处算。默认关闭，会多用一些电。思考上限是你每次思考时 Bot 最多在后台算多久，到时间就停，已经算好的会保留。CPU 占用：低约 25%、中约 50%、高不限速，都只用一个核。低电量模式开着或电量低于 20%（没在充电）时自动不预先思考。")) {
                         Toggle("预先思考", isOn: $ponder.isOn)
