@@ -139,6 +139,10 @@ final class GameModel: ObservableObject {
 
     private var wsCancellable: AnyCancellable? = nil
     private var aiTask: Task<Void, Never>? = nil
+    /// 预先思考（Ponder.swift）：后台任务 + 已经算好的 Bot 应手。
+    private var ponderTask: Task<Void, Never>? = nil
+    private var ponderCache: [PonderKey: (Int, Int)] = [:]
+    private var ponderObservers: [NSObjectProtocol] = []
     private var saveWorkItem: DispatchWorkItem? = nil
     private var isRestoringArchive = false
     /// Set while re-applying the server's replayed startGame after a room resume, so the
@@ -164,6 +168,7 @@ final class GameModel: ObservableObject {
 
     func endGame() {
         isGameInPlay = false
+        cancelPondering()
     }
 
     private func refreshActivePlayers() {
@@ -794,6 +799,8 @@ final class GameModel: ObservableObject {
         pendingStateSnapshot = nil
         aiTask?.cancel()
         aiTask = nil
+        cancelPondering()
+        ponderCache.removeAll()
         actionQueue.removeAll()
         flyingOrbs.removeAll()
         emphasizedCells.removeAll()
@@ -872,6 +879,8 @@ final class GameModel: ObservableObject {
         pendingStateSnapshot = nil
         aiTask?.cancel()
         aiTask = nil
+        cancelPondering()
+        ponderCache.removeAll()
         actionQueue.removeAll()
         flyingOrbs.removeAll()
         emphasizedCells.removeAll()
@@ -938,6 +947,7 @@ final class GameModel: ObservableObject {
             aiTask?.cancel()
             aiTask = nil
         }
+        cancelPondering()
 
         playerTypes[index] = newType
         syncRoomConfigToPeers()
@@ -1006,6 +1016,8 @@ final class GameModel: ObservableObject {
 
     private func resolveMove(row: Int, column: Int, player: Int) async {
         isProcessingCascade = true
+        // 有人落子：停掉预先思考，把 CPU 让给真正的搜索（已算好的结果保留）
+        cancelPondering()
 
         guard player >= 0 && player < hasEntered.count else {
             isProcessingCascade = false
@@ -1195,6 +1207,7 @@ final class GameModel: ObservableObject {
 
     private func checkAndRunAITurn() {
         aiTask?.cancel()
+        cancelPondering()
 
         guard isGameInPlay else { return }
         guard !isRemoteSessionSuspended else { return }
@@ -1207,7 +1220,10 @@ final class GameModel: ObservableObject {
         guard winnerIndex == nil else { return }
         guard currentPlayer < playerTypes.count else { return }
         let currentType = playerTypes[currentPlayer]
-        guard currentType.isAI else { return }
+        guard currentType.isAI else {
+            startPonderingIfEnabled()
+            return
+        }
 
         let sessionID = self.currentGameSessionID
         let targetPlayer = self.currentPlayer
@@ -1243,7 +1259,17 @@ final class GameModel: ObservableObject {
                 return
             }
 
-            let solver = AISolver(
+            // 预先思考命中：局面和所有参数完全一样，直接用后台已经算好的这一步
+            if PonderSettings.shared.isOn, let pondered = self.ponderCache[self.ponderKey(player: targetPlayer, type: currentType, isWS: isWS)] {
+                if !Task.isCancelled {
+                    if self.currentGameSessionID == sessionID && self.currentPlayer == targetPlayer && self.isGameInPlay {
+                        self.play(row: pondered.0, column: pondered.1, isAIMove: true)
+                    }
+                }
+                return
+            }
+
+            let solver = GameModel.makeBotSolver(
                 boardSize: boardSize,
                 activePlayers: activePlayerIndices,
                 currentPlayer: targetPlayer,
@@ -1252,14 +1278,12 @@ final class GameModel: ObservableObject {
                 board: board,
                 hasEntered: hasEntered,
                 eliminated: eliminated,
-                isLocalDuelMode: self.isLocalDuelMode && !isWS && activePlayerIndices.count == 2,
-                localDuelMovesPlayed: self.localDuelMoveCount,
+                isLocalDuelMode: self.isLocalDuelMode,
+                isWS: isWS,
+                movesPlayed: self.localDuelMoveCount,
                 duelStrength: self.duelBotStrength,
-                openingSeed: "local-\(self.currentGameSessionID.uuidString)",
-                // Anti-memorisation: local vs-AI games only (2 seats, exactly 1 human). Same as web.
-                varySeed: !isWS && activePlayerIndices.count == 2
-                    && activePlayerIndices.filter({ self.playerTypes[safe: $0] == .human }).count == 1
-                    ? "local-\(self.currentGameSessionID.uuidString)" : nil
+                sessionID: self.currentGameSessionID,
+                playerTypes: self.playerTypes
             )
 
             // AISolver 是 Sendable struct，calculateBestMove 是 nonisolated async，
@@ -1271,6 +1295,144 @@ final class GameModel: ObservableObject {
                             self.play(row: bestMove.0, column: bestMove.1, isAIMove: true)
                         }
                     }
+                }
+            }
+        }
+    }
+
+    // MARK: 预先思考（Pondering）
+
+    /// 和原来 checkAndRunAITurn 里的 AISolver 参数一模一样，预先思考也用它，保证同一局面算的是同一个 Bot。
+    nonisolated static func makeBotSolver(boardSize: Int, activePlayers: [Int], currentPlayer: Int,
+                                          playerType: PlayerControlType, aiLevel: AIDifficultyLevel,
+                                          board: [[Cell]], hasEntered: [Bool], eliminated: [Bool],
+                                          isLocalDuelMode: Bool, isWS: Bool, movesPlayed: Int,
+                                          duelStrength: Int, sessionID: UUID,
+                                          playerTypes: [PlayerControlType]) -> AISolver {
+        AISolver(
+            boardSize: boardSize,
+            activePlayers: activePlayers,
+            currentPlayer: currentPlayer,
+            playerType: playerType,
+            aiLevel: aiLevel,
+            board: board,
+            hasEntered: hasEntered,
+            eliminated: eliminated,
+            isLocalDuelMode: isLocalDuelMode && !isWS && activePlayers.count == 2,
+            localDuelMovesPlayed: movesPlayed,
+            duelStrength: duelStrength,
+            openingSeed: "local-\(sessionID.uuidString)",
+            // Anti-memorisation: local vs-AI games only (2 seats, exactly 1 human). Same as web.
+            varySeed: !isWS && activePlayers.count == 2
+                && activePlayers.filter({ playerTypes[safe: $0] == .human }).count == 1
+                ? "local-\(sessionID.uuidString)" : nil
+        )
+    }
+
+    private func ponderKey(player: Int, type: PlayerControlType, isWS: Bool) -> PonderKey {
+        PonderKey(session: currentGameSessionID, player: player, playerType: type, aiLevel: aiDifficultyLevel,
+                  duelStrength: duelBotStrength, isWS: isWS, isLocalDuelMode: isLocalDuelMode,
+                  movesPlayed: localDuelMoveCount, activePlayers: activePlayerIndices, playerTypes: playerTypes,
+                  hasEntered: hasEntered, eliminated: eliminated, board: board)
+    }
+
+    func cancelPondering() {
+        ponderTask?.cancel()
+        ponderTask = nil
+    }
+
+    private func installPonderObserversIfNeeded() {
+        guard ponderObservers.isEmpty else { return }
+        let center = NotificationCenter.default
+        ponderObservers.append(center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.cancelPondering() }
+        })
+        ponderObservers.append(center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, !self.isProcessingCascade else { return }
+                if self.playerTypes[safe: self.currentPlayer]?.isAI == false { self.startPonderingIfEnabled() }
+            }
+        })
+        ponderObservers.append(center.addObserver(forName: PonderSettings.changedNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                if PonderSettings.shared.isOn {
+                    if !self.isProcessingCascade, self.playerTypes[safe: self.currentPlayer]?.isAI == false { self.startPonderingIfEnabled() }
+                } else {
+                    self.cancelPondering()
+                    self.ponderCache.removeAll()
+                }
+            }
+        })
+    }
+
+    /// 轮到真人（本机或远端）时调用：后台把真人每个可能落点之后 Bot 的应手先算好。
+    private func startPonderingIfEnabled() {
+        installPonderObserversIfNeeded()
+        cancelPondering()
+        guard PonderSettings.shared.isOn, isGameInPlay, winnerIndex == nil, !isProcessingCascade else { return }
+        guard gameMode == .duel || gameMode == .party || gameMode == .online else { return }
+        let isWS = isOnlineLinked
+        if isWS && !WebSocketNetworkManager.shared.isHost { return }
+        guard !isRemoteSessionSuspended else { return }
+        guard playerTypes.contains(where: { $0.isAI }) else { return }
+        if UIApplication.shared.applicationState == .background { return }
+
+        ponderCache.removeAll()
+        let session = currentGameSessionID
+        let types = playerTypes
+        let active = activePlayerIndices
+        let size = boardSize
+        let aiLevel = aiDifficultyLevel
+        let strength = duelBotStrength
+        let localDuel = isLocalDuelMode
+        let root = PonderPosition(board: board, hasEntered: hasEntered, eliminated: eliminated,
+                                  currentPlayer: currentPlayer, movesPlayed: localDuelMoveCount, isGameOver: false)
+
+        ponderTask = Task.detached(priority: .utility) { [weak self] in
+            let moves = PonderPosition.legalMoves(board: root.board, player: root.currentPlayer, eliminated: root.eliminated)
+            guard !moves.isEmpty else { return }
+
+            // 先猜真人最可能下的一步（用下一个 Bot 自己的引擎替真人想），先算这一步之后的应手，再算其余的。
+            var order = moves
+            if let firstReply = moves.first.flatMap({ m in root.after(row: m.0, column: m.1, activePlayers: active, playerTypes: types) }),
+               !firstReply.isGameOver, let botType = types[safe: firstReply.currentPlayer], botType.isAI {
+                let guesser = GameModel.makeBotSolver(boardSize: size, activePlayers: active, currentPlayer: root.currentPlayer,
+                                                      playerType: botType, aiLevel: aiLevel, board: root.board,
+                                                      hasEntered: root.hasEntered, eliminated: root.eliminated,
+                                                      isLocalDuelMode: localDuel, isWS: isWS, movesPlayed: root.movesPlayed,
+                                                      duelStrength: strength, sessionID: session, playerTypes: types)
+                if let guess = await guesser.calculateBestMove(), !Task.isCancelled,
+                   let i = order.firstIndex(where: { $0 == guess }) {
+                    order.insert(order.remove(at: i), at: 0)
+                }
+            }
+
+            for move in order {
+                if Task.isCancelled { return }
+                guard PonderSettings.shared.isOn else { return }
+                guard let next = root.after(row: move.0, column: move.1, activePlayers: active, playerTypes: types),
+                      !next.isGameOver,
+                      let botType = types[safe: next.currentPlayer], botType.isAI else { continue }
+                // 双人「入门」本来就是瞬间出棋，不用预先思考
+                if botType == .driveBot && localDuel && !isWS && active.count == 2 && strength == DuelBeginnerBot.strength { continue }
+
+                let solver = GameModel.makeBotSolver(boardSize: size, activePlayers: active, currentPlayer: next.currentPlayer,
+                                                     playerType: botType, aiLevel: aiLevel, board: next.board,
+                                                     hasEntered: next.hasEntered, eliminated: next.eliminated,
+                                                     isLocalDuelMode: localDuel, isWS: isWS, movesPlayed: next.movesPlayed,
+                                                     duelStrength: strength, sessionID: session, playerTypes: types)
+                let reply = await solver.calculateBestMove()
+                // 被取消的半截搜索不算数
+                if Task.isCancelled { return }
+                guard let reply else { continue }
+                let key = PonderKey(session: session, player: next.currentPlayer, playerType: botType, aiLevel: aiLevel,
+                                    duelStrength: strength, isWS: isWS, isLocalDuelMode: localDuel,
+                                    movesPlayed: next.movesPlayed, activePlayers: active, playerTypes: types,
+                                    hasEntered: next.hasEntered, eliminated: next.eliminated, board: next.board)
+                await MainActor.run {
+                    guard let self, self.currentGameSessionID == session else { return }
+                    self.ponderCache[key] = reply
                 }
             }
         }

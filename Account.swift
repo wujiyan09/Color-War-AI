@@ -1019,6 +1019,46 @@ extension Color {
     static let cwAccountNavy = Color(red: 0.025, green: 0.055, blue: 0.14)
 }
 
+// MARK: - 列表分组：每组一整张玻璃卡片，行之间没有分隔线
+
+private struct AccountGlassSection<Content: View>: View {
+    var title: String? = nil
+    var footer: String? = nil
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let title {
+                Text(title)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.6))
+                    .padding(.horizontal, 20)
+            }
+            VStack(alignment: .leading, spacing: 0) { content }
+                .padding(.vertical, 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .cwGlass(.regular, in: .rect(cornerRadius: PlayerPreset.cardCornerRadius))
+            if let footer {
+                Text(footer)
+                    .font(.footnote)
+                    .foregroundStyle(.white.opacity(0.5))
+                    .padding(.horizontal, 20)
+            }
+        }
+    }
+}
+
+private extension View {
+    /// 分组卡片里的一行：统一内边距，占满整行。
+    func accountRow() -> some View {
+        self
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+    }
+}
+
 // MARK: - 玻璃卡片
 
 private struct AccountGlassCard<Content: View>: View {
@@ -1404,19 +1444,22 @@ private struct MatchHistoryView: View {
     @Binding var path: [AccountRoute]
 
     var body: some View {
-        List {
+        ScrollView {
+          VStack(alignment: .leading, spacing: 20) {
             let savedOnly = recorder.replays.filter { replay in replay.isSaved && !store.history.contains(where: { $0.id == replay.id }) }
             if !savedOnly.isEmpty {
-                Section("已保存的复盘") {
+                AccountGlassSection(title: "已保存的复盘") {
                     ForEach(savedOnly) { replay in
                         Button { path.append(.replay(replay.id)) } label: {
                             Label(replay.title, systemImage: "play.rectangle.fill")
+                                .accountRow()
                         }
+                        .buttonStyle(.plain)
                     }
                 }
-                .cwGlassListRow()
             }
-            Section {
+            AccountGlassSection(title: "全部对局（\(store.history.count)）",
+                                footer: "最近 5 局和你保存的对局可以复盘，复盘只存在这台设备上。") {
                 ForEach(store.history) { match in
                     let hasReplay = recorder.replay(for: match.id) != nil
                     Button {
@@ -1440,17 +1483,18 @@ private struct MatchHistoryView: View {
                                 Image(systemName: "play.circle.fill").foregroundStyle(.cyan)
                             }
                         }
+                        .accountRow()
                     }
+                    .buttonStyle(.plain)
                     .disabled(!hasReplay)
                 }
-            } header: {
-                Text("全部对局（\(store.history.count)）")
-            } footer: {
-                Text("最近 5 局和你保存的对局可以复盘，复盘只存在这台设备上。")
             }
-            .cwGlassListRow()
+          }
+          .padding(.horizontal, 20)
+          .padding(.vertical, 16)
+          .frame(maxWidth: 720)
+          .frame(maxWidth: .infinity)
         }
-        .cwScrollContentBackgroundHidden()
         .navigationTitle("战绩")
         .refreshable { await store.refreshHistory() }
         .task { await store.refreshHistory() }
@@ -1798,8 +1842,9 @@ private struct FriendsView: View {
     @State private var recordFriend: FriendUser?
 
     var body: some View {
-        List {
-            Section("添加好友") {
+        ScrollView {
+          VStack(alignment: .leading, spacing: 20) {
+            AccountGlassSection(title: "添加好友") {
                 HStack {
                     TextField("输入对方的用户名", text: $newFriend)
                         .textInputAutocapitalization(.never)
@@ -1813,13 +1858,14 @@ private struct FriendsView: View {
                     .tint(.darkNavyBlue)
                     .disabled(newFriend.trimmingCharacters(in: .whitespaces).count < 2)
                 }
+                .accountRow()
                 if let error = store.errorMessage {
                     Text(error).font(.caption).foregroundStyle(.orange)
+                        .accountRow()
                 }
             }
-            .cwGlassListRow()
             if !store.friends.incoming.isEmpty {
-                Section("好友申请") {
+                AccountGlassSection(title: "好友申请") {
                     ForEach(store.friends.incoming) { user in
                         HStack {
                             AvatarView(avatar: user.avatar, name: user.username, size: 32)
@@ -1831,13 +1877,14 @@ private struct FriendsView: View {
                             Button("拒绝") { Task { await store.respondFriend(user, accept: false) } }
                                 .cwGlassButtonStyle()
                         }
+                        .accountRow()
                     }
                 }
-                .cwGlassListRow()
             }
-            Section("我的好友") {
+            AccountGlassSection(title: "我的好友", footer: store.friends.friends.isEmpty ? nil : "长按好友可以删除。") {
                 if store.friends.friends.isEmpty {
                     Text("还没有好友").foregroundStyle(.secondary)
+                        .accountRow()
                 }
                 ForEach(store.friends.friends) { user in
                     HStack {
@@ -1859,27 +1906,32 @@ private struct FriendsView: View {
                         .cwGlassButtonStyle(prominent: true)
                         .tint(.darkNavyBlue)
                     }
-                    .swipeActions {
+                    .accountRow()
+                    .contentShape(Rectangle())
+                    .contextMenu {
                         Button(role: .destructive) { Task { await store.removeFriend(user) } } label: {
                             Label("删除", systemImage: "trash")
                         }
                     }
                 }
             }
-            .cwGlassListRow()
             if !store.friends.outgoing.isEmpty {
-                Section("等待对方同意") {
+                AccountGlassSection(title: "等待对方同意") {
                     ForEach(store.friends.outgoing) { user in
                         HStack {
                             AvatarView(avatar: user.avatar, name: user.username, size: 28)
                             Text(user.username).foregroundStyle(.secondary)
                         }
+                        .accountRow()
                     }
                 }
-                .cwGlassListRow()
             }
+          }
+          .padding(.horizontal, 20)
+          .padding(.vertical, 16)
+          .frame(maxWidth: 720)
+          .frame(maxWidth: .infinity)
         }
-        .cwScrollContentBackgroundHidden()
         .navigationTitle("好友")
         .cwNavigationDestination(item: $recordFriend) { FriendRecordView(friend: $0) }
         .refreshable { await store.refreshFriends() }
@@ -2013,8 +2065,9 @@ private struct FriendRecordView: View {
     @State private var error: String?
 
     var body: some View {
-        List {
-            Section {
+        ScrollView {
+          VStack(alignment: .leading, spacing: 20) {
+            AccountGlassSection {
                 HStack(spacing: 14) {
                     AvatarView(avatar: friend.avatar, name: friend.username, size: 48)
                     VStack(alignment: .leading, spacing: 4) {
@@ -2024,13 +2077,13 @@ private struct FriendRecordView: View {
                         }
                     }
                 }
+                .accountRow()
             }
-            .cwGlassListRow()
-            Section("近一个月") {
+            AccountGlassSection(title: "近一个月") {
                 if let error {
-                    Text(error).foregroundStyle(.orange)
+                    Text(error).foregroundStyle(.orange).accountRow()
                 } else if let matches = data?.matches {
-                    if matches.isEmpty { Text("近一个月没有对局").foregroundStyle(.secondary) }
+                    if matches.isEmpty { Text("近一个月没有对局").foregroundStyle(.secondary).accountRow() }
                     ForEach(matches) { m in
                         HStack(spacing: 10) {
                             Text(m.resultText).font(.subheadline.bold()).foregroundStyle(.white)
@@ -2041,14 +2094,18 @@ private struct FriendRecordView: View {
                                 Text(m.date.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary)
                             }
                         }
+                        .accountRow()
                     }
                 } else {
-                    Text("加载中…").foregroundStyle(.secondary)
+                    Text("加载中…").foregroundStyle(.secondary).accountRow()
                 }
             }
-            .cwGlassListRow()
+          }
+          .padding(.horizontal, 20)
+          .padding(.vertical, 16)
+          .frame(maxWidth: 720)
+          .frame(maxWidth: .infinity)
         }
-        .cwScrollContentBackgroundHidden()
         .background(Color.cwAccountNavy.ignoresSafeArea())
         .navigationTitle("\(friend.username) 的战绩")
         .task { await load() }

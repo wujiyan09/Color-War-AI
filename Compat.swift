@@ -91,18 +91,6 @@ extension View {
     }
 }
 
-struct CWGlassRowBackground: View {
-    var body: some View {
-        if #available(iOS 26.0, *) {
-            Rectangle().fill(Color.clear)
-                .glassEffect(.regular, in: Rectangle())
-        } else {
-            Rectangle().fill(.ultraThinMaterial)
-                .overlay(Rectangle().fill(Color.white.opacity(0.04)))
-        }
-    }
-}
-
 // MARK: onChange（两参数版本）
 
 private struct CWOnChangeModifier<V: Equatable>: ViewModifier {
@@ -262,10 +250,6 @@ extension View {
         }
     }
 
-    /// List 行背景：替换系统默认的灰色分组单元格，改成和其他卡片一样的玻璃。
-    func cwGlassListRow() -> some View {
-        listRowBackground(CWGlassRowBackground())
-    }
 
     @ViewBuilder
     func cwScrollBounceBasedOnSize() -> some View {

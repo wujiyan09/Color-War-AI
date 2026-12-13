@@ -3243,6 +3243,7 @@ struct PlayerTakeoverSheet: View {
     @ObservedObject var profile = PlayerProfile.shared
     @ObservedObject var wsManager = WebSocketNetworkManager.shared
     @ObservedObject private var perf = PerformanceSettings.shared
+    @ObservedObject private var ponder = PonderSettings.shared
     @Environment(\.dismiss) private var dismiss
     @State private var showSavedToast: Bool = false
     var body: some View {
@@ -3321,6 +3322,14 @@ struct PlayerTakeoverSheet: View {
                                 }
                             }
                         }
+                    }
+                }
+
+                // 预先思考：只给本机负责走棋的 Bot（本地对弈 / 派对；联机只有房主看得到）
+                if !game.isOnlineMultiplayer || wsManager.isHost {
+                    Section(header: Text("Bot"),
+                            footer: Text("打开后，你思考的时候 Bot 会在后台先把你可能下的每一步之后它要怎么应对算好，轮到它时出棋更快。算法和走法不变，只是提前算。默认关闭，会多用一些电。")) {
+                        Toggle("预先思考", isOn: $ponder.isOn)
                     }
                 }
 
