@@ -1,0 +1,80 @@
+enum DriveOpeningBook {
+    // Port of Clock.pretty.js opening patterns used by play.local-DNTan253.js.
+    // The local client seeds the picker per game session (not per room code).
+    static func patterns(size: Int) -> [[(Int, Int)]]? {
+        guard [6, 9, 12].contains(size) else { return nil }
+        let edge = size - 1
+        let corners: [(Int, Int, Int, Int)] = [
+            (0, 0, 1, 1), (edge, 0, -1, 1), (0, edge, 1, -1), (edge, edge, -1, -1)
+        ]
+        let cornerPatterns = corners.map { corner in
+            let (x, y, dx, dy) = corner
+            return [(x, y), (x + dx, y), (x, y + dy), (x + dx, y + dy),
+                    (x, y), (x + dx, y + dy), (x + 2 * dx, y), (x, y + 2 * dy),
+                    (x + 2 * dx, y + dy), (x + dx, y + 2 * dy), (x + 2 * dx, y + 2 * dy), (x + dx, y)]
+        }
+        func repeated(_ values: [(Int, Int)]) -> [(Int, Int)] {
+            Array((values + values).prefix(12))
+        }
+        func diagonal(reverse: Bool) -> [(Int, Int)] {
+            let line = (0..<size).map { i in reverse ? (i, edge - i) : (i, i) }
+            var ordered: [(Int, Int)] = []
+            for i in 0..<((size + 1) / 2) {
+                ordered.append(line[i])
+                if edge - i != i { ordered.append(line[edge - i]) }
+            }
+            return repeated(ordered)
+        }
+        func edgeLine(_ side: String) -> [(Int, Int)] {
+            let line = (0..<size).map { i -> (Int, Int) in
+                switch side {
+                case "top": return (i, 0)
+                case "bottom": return (i, edge)
+                case "left": return (0, i)
+                default: return (edge, i)
+                }
+            }
+            var ordered = [line[0], line[edge]]
+            if size / 2 > 1 {
+                for i in 1..<(size / 2) { ordered += [line[i], line[edge - i]] }
+            }
+            if size % 2 == 1 { ordered.append(line[size / 2]) }
+            return repeated(ordered)
+        }
+        let middle = size / 2 - 1
+        let next = middle + 1
+        let center = [(middle, middle), (next, next), (middle, next), (next, middle),
+                      (middle, middle), (next, next), (middle - 1, middle), (next + 1, next),
+                      (middle, middle - 1), (next, next + 1), (next + 1, middle), (middle - 1, next),
+                      (next, middle), (middle, next)].filter {
+            $0.0 >= 0 && $0.0 < size && $0.1 >= 0 && $0.1 < size
+        }
+        let cornerCycle = [(0, 0), (edge, edge), (0, 0), (edge, edge), (0, 0), (edge, edge),
+                           (1, 0), (edge - 1, edge), (0, 1), (edge, edge - 1), (1, 1), (edge - 1, edge - 1)]
+        return [
+            [(0, 0), (edge, edge), (edge, 0), (0, edge), (1, 0), (edge - 1, edge),
+             (edge, 1), (0, edge - 1), (1, 1), (edge - 1, edge - 1), (edge - 1, 1), (1, edge - 1)],
+            cornerPatterns[0], cornerPatterns[1], cornerPatterns[2], cornerPatterns[3],
+            diagonal(reverse: false), diagonal(reverse: true), edgeLine("top"), edgeLine("bottom"),
+            edgeLine("left"), edgeLine("right"), Array(center.prefix(12)), cornerCycle
+        ]
+    }
+
+    static func nextOwnedMove(cells: [UInt8], size: Int, side: Int, startIndex: Int, seed: String) -> Int? {
+        guard let patterns = patterns(size: size), !patterns.isEmpty else { return nil }
+        var hash: UInt32 = 2_166_136_261
+        for unit in seed.utf16 {
+            hash ^= UInt32(unit)
+            hash = hash &* 16_777_619
+        }
+        let pattern = patterns[Int(hash % UInt32(patterns.count))]
+        guard startIndex < pattern.count else { return nil }
+        for (x, y) in pattern.dropFirst(max(0, startIndex)) {
+            let index = y * size + x
+            if index >= 0 && index < cells.count && DriveDuelSearch.owner(cells[index]) == side {
+                return index
+            }
+        }
+        return nil
+    }
+}

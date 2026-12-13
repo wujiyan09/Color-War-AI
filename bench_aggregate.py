@@ -1,0 +1,38 @@
+import json,glob,math,os,collections,sys
+rows={}
+for f in glob.glob("results/raw/*.jsonl")+glob.glob("dl/**/*.jsonl",recursive=True):
+    for l in open(f):
+        l=l.strip()
+        if not l.startswith("{"): continue
+        r=json.loads(l); rows[(r["size"],r["setting"],r["variant"],r["game"])]=r
+os.makedirs("results/raw",exist_ok=True)
+with open("results/raw/all.jsonl","w") as f:
+    for k in sorted(rows): f.write(json.dumps(rows[k])+"\n")
+for old in glob.glob("results/raw/*.jsonl"):
+    if not old.endswith("all.jsonl"): os.remove(old)
+G=collections.defaultdict(list)
+for r in rows.values(): G[(r["size"],r["setting"],r["variant"])].append(r)
+def elo(s): s=min(max(s,1e-3),1-1e-3); return -400*math.log10(1/s-1)
+names={"tt":"共用置换表（不预先思考）","p25":"预先思考 低25%","p50":"预先思考 中50%","p100":"预先思考 高","p25h3":"预先思考 低25% + 模拟真人每步想3秒"}
+out=["| 棋盘 | 设置 | 新版本 | 局数 | 新胜-旧胜 | 未分胜负 | Elo差 [95%区间] | 结论 | 平均步数 | 命中率 | 平均续算深度 | 深度 新/旧 | 节点/秒 旧/新/预想 | 走法相同 | nil=旧 |","|"+"---|"*15]
+verdicts=[]
+for k in sorted(G,key=lambda k:(k[0],k[1],k[2])):
+    rs=G[k]; S=lambda f: sum(r.get(f,0) for r in rs)
+    W=sum(r["result"]=="new" for r in rs); L=sum(r["result"]=="old" for r in rs); lp=sum(r["result"]=="loop" for r in rs); N=W+L
+    if N==0: continue
+    s=W/N; se=math.sqrt(max(s*(1-s),0.25/N)/N); lo,hi=elo(s-1.96*se),elo(s+1.96*se); e=elo(s)
+    v="更强" if lo>0 else ("更弱" if hi<0 else f"无显著差别（差距在 {max(abs(lo),abs(hi)):.0f} Elo 以内）")
+    verdicts.append((k,v,e,lo,hi,N))
+    nm=S("newMoves") or 1
+    hit=f'{S("hits")/nm*100:.0f}%' if k[2]!="tt" or S("hits") else "-"
+    rd=f'{S("resumedDepth")/nm:.1f}'
+    dep=f'{S("newDepth")/nm:.1f}/{S("oldDepth")/max(S("oldMoves"),1):.1f}'
+    nps_old=S("oldNodes")/max(S("oldTime"),1e-9); nps_new=S("newNodes")/max(S("newTime"),1e-9)
+    pb=S("ponderWall")-S("ponderSlept"); nps_p=S("ponderNodes")/pb if pb>0 else 0
+    nps=f'{nps_old/1e3:.0f}k/{nps_new/1e3:.0f}k/'+(f'{nps_p/1e3:.0f}k' if pb>0 else "-")
+    ident=f'{S("identSame")/S("identTotal")*100:.1f}% ({int(S("identTotal"))})' if S("identTotal") else "-"
+    nil=f'{S("nilSame")/S("nilTotal")*100:.1f}% ({int(S("nilTotal"))})' if S("nilTotal") else "-"
+    plies=sum(r["plies"] for r in rs)/len(rs)
+    out.append(f'| {k[0]}×{k[0]} | {k[1]} | {names.get(k[2],k[2])} | {N} | {W}-{L} | {lp} | {e:+.0f} [{lo:+.0f}, {hi:+.0f}] | {v} | {plies:.0f} | {hit} | {rd} | {dep} | {nps} | {ident} | {nil} |')
+open("results/summary.md","w").write("\n".join(out)+"\n")
+print("\n".join(out))

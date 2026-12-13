@@ -1,0 +1,11 @@
+import Foundation
+struct BenchSimCell { var owner: Int?; var count: Int }
+struct BenchBoard { var cells: [BenchSimCell]; let size: Int }
+struct Cell { var owner: Int?; var count: Int }
+enum DriveDuelSearch { static func owner(_ c: UInt8) -> Int { c == 0 ? -1 : ((c & 0x80) != 0 ? 1 : 0) } }
+enum BenchHook {
+    struct Override { var timeMs: Double; var softMs: Double; var minMs: Double; var depth: Int }
+    nonisolated(unsafe) static var override: Override? = nil
+    nonisolated(unsafe) static var lastDepth = 0
+    nonisolated(unsafe) static var lastNodes = 0
+}

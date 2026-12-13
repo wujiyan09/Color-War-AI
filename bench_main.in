@@ -1,0 +1,112 @@
+import Foundation
+setvbuf(stdout, nil, _IOLBF, 0)
+let a = CommandLine.arguments
+let size = Int(a[1])!, setting = a[2], variant = a[3], g0 = Int(a[4])!, g1 = Int(a[5])!, seed = UInt64(a[6])!
+var strength = 4
+var fixedDepth: Int? = nil
+if setting.hasPrefix("d") {
+    fixedDepth = Int(setting.dropFirst())!
+    BenchHook.override = .init(timeMs: 1e9, softMs: 1e9, minMs: 1e9, depth: fixedDepth!)
+} else { strength = Int(setting.dropFirst())! }
+let ponder = variant.hasPrefix("p")
+var duty = 1.0, thinkSim = 0.0
+if ponder {
+    let parts = variant.dropFirst().split(separator: "h")
+    duty = Double(parts[0])! / 100
+    if parts.count > 1 { thinkSim = Double(parts[1])! }
+}
+let useCache = variant == "tt" || ponder
+
+struct RNG { var s: UInt64
+    mutating func next() -> UInt64 { s &+= 0x9e3779b97f4a7c15; var z = s; z = (z ^ (z >> 30)) &* 0xbf58476d1ce4e5b9; z = (z ^ (z >> 27)) &* 0x94d049bb133111eb; return z ^ (z >> 31) }
+    mutating func int(_ n: Int) -> Int { Int(next() % UInt64(n)) }
+}
+func toBench(_ b: [[Cell]]) -> BenchBoard { BenchBoard(cells: b.flatMap { $0.map { BenchSimCell(owner: $0.owner, count: $0.count) } }, size: b.count) }
+func pieces(_ b: [[Cell]], _ p: Int) -> Int { b.reduce(0) { $0 + $1.filter { $0.owner == p && $0.count > 0 }.count } }
+func legal(_ b: [[Cell]], _ p: Int) -> [(Int, Int)] {
+    var r: [(Int, Int)] = []
+    for i in 0..<b.count { for j in 0..<b.count where b[i][j].owner == p && b[i][j].count > 0 { r.append((i, j)) } }
+    return r
+}
+func now() -> Double { ProcessInfo.processInfo.systemUptime }
+func q(_ s: String) -> String { "\"\(s)\"" }
+
+for g in g0..<g1 {
+    var rng = RNG(s: seed &+ UInt64(g / 2) &* 0x9E3779B97F4A7C15 &+ UInt64(size) &* 1000003)
+    let newSide = g % 2
+    var board = [[Cell]](repeating: [Cell](repeating: Cell(owner: nil, count: 0), count: size), count: size)
+    board[0][0] = Cell(owner: 0, count: 1); board[size - 1][size - 1] = Cell(owner: 1, count: 1)
+    var side = 0, ply = 0
+    var winner: Int? = nil
+    for _ in 0..<4 {
+        let ms = legal(board, side); let m = ms[rng.int(ms.count)]
+        board = NewDuel.applyMove(board: board, row: m.0, column: m.1, side: side, entered: true)!
+        if pieces(board, 1 - side) == 0 { winner = side }
+        side ^= 1; ply += 1
+        if winner != nil { break }
+    }
+    let cache = NewDuel.SearchCache()
+    var st: [String: Double] = [:]
+    func add(_ k: String, _ v: Double) { st[k, default: 0] += v }
+    while winner == nil && ply < 20000 {
+        let bb = toBench(board)
+        var mv: (Int, Int)
+        if side == newSide {
+            if let d = fixedDepth {
+                BenchHook.lastDepth = -1
+                let oldFresh = OldDuel.bestMove(board: bb, activePlayers: [0, 1], currentPlayer: side, hasEntered: [true, true], level: 3, movesPlayed: ply, strength: strength)!
+                if d <= 6 {
+                    let nilMove = NewDuel.bestMove(board: bb, activePlayers: [0, 1], currentPlayer: side, hasEntered: [true, true], level: 3, movesPlayed: ply, strength: strength)!
+                    add("nilTotal", 1); if nilMove == oldFresh { add("nilSame", 1) }
+                }
+                BenchHook.lastDepth = -1
+                let t0 = now()
+                mv = NewDuel.bestMove(board: bb, activePlayers: [0, 1], currentPlayer: side, hasEntered: [true, true], level: 3, movesPlayed: ply, strength: strength, cache: useCache ? cache : nil)!
+                add("newTime", now() - t0)
+                add("identTotal", 1); if mv == oldFresh { add("identSame", 1) }
+            } else {
+                BenchHook.lastDepth = -1
+                let t0 = now()
+                mv = NewDuel.bestMove(board: bb, activePlayers: [0, 1], currentPlayer: side, hasEntered: [true, true], level: 3, movesPlayed: ply, strength: strength, cache: useCache ? cache : nil)!
+                add("newTime", now() - t0)
+            }
+            if BenchHook.lastDepth >= 0 {
+                add("newMoves", 1); add("newDepth", Double(BenchHook.lastDepth)); add("newNodes", Double(BenchHook.lastNodes))
+                if useCache { let r = Double(cache.lastResumedDepth); add("resumedDepth", r); if r > 0 { add("hits", 1) } }
+                if ponder && ply > 5 { add("ponderEligible", 1) }
+            }
+        } else {
+            var pacer: PonderPacer? = nil
+            let sem = DispatchSemaphore(value: 0)
+            let pStart = now()
+            if ponder {
+                let p = PonderPacer(duty: duty, maxSeconds: 10)
+                pacer = p
+                let snap = bb, human = side, mp = ply, s = strength
+                let th = Thread {
+                    NewDuel.ponderReplies(board: snap, activePlayers: [0, 1], humanPlayer: human, hasEntered: [true, true], movesPlayed: mp, strength: s, cache: cache, pacer: p)
+                    sem.signal()
+                }
+                th.stackSize = 4 << 20; th.qualityOfService = .utility; th.start()
+            }
+            BenchHook.lastDepth = -1
+            let t0 = now()
+            mv = OldDuel.bestMove(board: bb, activePlayers: [0, 1], currentPlayer: side, hasEntered: [true, true], level: 3, movesPlayed: ply, strength: strength)!
+            let dt = now() - t0
+            if BenchHook.lastDepth >= 0 { add("oldMoves", 1); add("oldDepth", Double(BenchHook.lastDepth)); add("oldNodes", Double(BenchHook.lastNodes)); add("oldTime", dt) }
+            if let p = pacer {
+                if thinkSim > 0 { let left = pStart + thinkSim - now(); if left > 0 { Thread.sleep(forTimeInterval: left) } }
+                p.cancel(); sem.wait()
+                add("ponderWall", now() - pStart); add("ponderSlept", p.sleptSeconds)
+            }
+        }
+        board = NewDuel.applyMove(board: board, row: mv.0, column: mv.1, side: side, entered: true)!
+        if pieces(board, 1 - side) == 0 { winner = side }
+        side ^= 1; ply += 1
+    }
+    add("ponderNodes", Double(cache.ponderNodes))
+    let result = winner == nil ? "loop" : (winner == newSide ? "new" : "old")
+    var fields = ["\"size\":\(size)", "\"setting\":\(q(setting))", "\"variant\":\(q(variant))", "\"game\":\(g)", "\"newSide\":\(newSide)", "\"result\":\(q(result))", "\"plies\":\(ply)"]
+    for (k, v) in st.sorted(by: { $0.key < $1.key }) { fields.append("\"\(k)\":\(v)") }
+    print("{" + fields.joined(separator: ",") + "}")
+}
