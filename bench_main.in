@@ -38,13 +38,17 @@ for g in g0..<g1 {
     board[0][0] = Cell(owner: 0, count: 1); board[size - 1][size - 1] = Cell(owner: 1, count: 1)
     var side = 0, ply = 0
     var winner: Int? = nil
-    for _ in 0..<4 {
+    // 随机开局：每边随机走 4–8 步（前几步往往只有一种走法，所以要多走几步才有变化）
+    let openingPlies = 2 * (4 + rng.int(5))
+    for _ in 0..<openingPlies {
         let ms = legal(board, side); let m = ms[rng.int(ms.count)]
         board = NewDuel.applyMove(board: board, row: m.0, column: m.1, side: side, entered: true)!
         if pieces(board, 1 - side) == 0 { winner = side }
         side ^= 1; ply += 1
         if winner != nil { break }
     }
+    var openHash: UInt64 = 1469598103934665603
+    for row in board { for c in row { openHash = (openHash ^ UInt64((c.owner ?? 7) * 16 + c.count)) &* 1099511628211 } }
     let cache = NewDuel.SearchCache()
     var st: [String: Double] = [:]
     func add(_ k: String, _ v: Double) { st[k, default: 0] += v }
@@ -106,7 +110,7 @@ for g in g0..<g1 {
     }
     add("ponderNodes", Double(cache.ponderNodes))
     let result = winner == nil ? "loop" : (winner == newSide ? "new" : "old")
-    var fields = ["\"size\":\(size)", "\"setting\":\(q(setting))", "\"variant\":\(q(variant))", "\"game\":\(g)", "\"newSide\":\(newSide)", "\"result\":\(q(result))", "\"plies\":\(ply)"]
+    var fields = ["\"size\":\(size)", "\"setting\":\(q(setting))", "\"variant\":\(q(variant))", "\"game\":\(g)", "\"newSide\":\(newSide)", "\"result\":\(q(result))", "\"plies\":\(ply)", "\"open\":\"\(String(openHash, radix: 16))\""]
     for (k, v) in st.sorted(by: { $0.key < $1.key }) { fields.append("\"\(k)\":\(v)") }
     print("{" + fields.joined(separator: ",") + "}")
 }

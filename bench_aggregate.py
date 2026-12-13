@@ -4,7 +4,9 @@ for f in glob.glob("results/raw/*.jsonl")+glob.glob("dl/**/*.jsonl",recursive=Tr
     for l in open(f):
         l=l.strip()
         if not l.startswith("{"): continue
-        r=json.loads(l); rows[(r["size"],r["setting"],r["variant"],r["game"])]=r
+        r=json.loads(l)
+        if "open" not in r: continue  # 旧版本（开局没有随机）的结果作废
+        rows[(r["size"],r["setting"],r["variant"],r["game"])]=r
 os.makedirs("results/raw",exist_ok=True)
 with open("results/raw/all.jsonl","w") as f:
     for k in sorted(rows): f.write(json.dumps(rows[k])+"\n")
