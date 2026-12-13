@@ -98,6 +98,8 @@ struct Nov15DuelSearch {
         var history = Array(repeating: 0, count: 2 * 144)
         /// 预先思考专用：节流 + 取消。正常搜索为 nil，行为不变。
         var pacer: PonderPacer? = nil
+        /// 共用置换表时：只接受和本次剩余深度同奇偶的条目做截断（避免奇偶层评估混用）。正常搜索为 false。
+        var parityGuard = false
     }
     private struct Result { var score: Int; var move: Int }
 
@@ -287,7 +289,7 @@ struct Nov15DuelSearch {
         let hash = key(cells, side, enteredMask), cached = context.table[hash]
         let ttMove = cached?.move ?? -1, oldAlpha = alphaIn
         var alpha = alphaIn
-        if let cached, cached.depth >= depth {
+        if let cached, cached.depth >= depth, !context.parityGuard || (cached.depth - depth) & 1 == 0 {
             if cached.flag == 0 { return Result(score: cached.score, move: cached.move) }
             if cached.flag == 1 && cached.score >= beta { return Result(score: cached.score, move: cached.move) }
             if cached.flag == 2 && cached.score <= alpha { return Result(score: cached.score, move: cached.move) }
@@ -429,6 +431,7 @@ struct Nov15DuelSearch {
         var startDepth = 1
         if let cache {
             context.table = cache.takeTable()
+            context.parityGuard = cache.parityGuard
             if let record = cache.record(rootKey), !record.moves.isEmpty {
                 let usable = min(record.moves.count, maxDepth)
                 completedMoves = Array(record.moves.prefix(usable))
@@ -518,6 +521,10 @@ struct Nov15DuelSearch {
         private var records: [UInt64: Record] = [:]
         /// 置换表条目上限，超过就清空（iPad mini 4 内存只有 2GB）。
         static let maxEntries = 400_000
+        /// 置换表截断只用同奇偶深度的条目（默认开）。
+        var parityGuard = true
+        /// 预先思考的最浅深度；最大深度不超过它时不预先思考（只会改变走法，不会算得更深）。
+        var minUsefulDepth = 5
         // 统计（测试用）
         private(set) var lastResumedDepth = 0
         private(set) var lastDepth = 0
@@ -578,6 +585,7 @@ struct Nov15DuelSearch {
         if terminal(cells, human, enteredMask, 0) != nil { return }
         let bot = 1 - human
         let maxDepth = capped(parameters(level: 3, movesPlayed: movesPlayed + 1), strength: strength).maxDepth
+        if maxDepth < cache.minUsefulDepth { return }
         let scratch = Context(deadline: .infinity)
         let humanMoves = legalMoves(cells, human, enteredMask, size)
             .sorted { moveOrderScore(cells, $0, human, enteredMask, size, 0, -1, scratch) > moveOrderScore(cells, $1, human, enteredMask, size, 0, -1, scratch) }
@@ -610,6 +618,7 @@ struct Nov15DuelSearch {
             guard moves.count < target else { return true }
             var context = Context(deadline: .infinity)
             context.pacer = pacer
+            context.parityGuard = cache.parityGuard
             context.table = cache.takeTable()
             defer { cache.addPonderNodes(context.nodes); cache.putTable(context.table) }
             for depth in (moves.count + 1)...target {

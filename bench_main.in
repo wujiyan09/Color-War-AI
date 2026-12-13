@@ -11,11 +11,11 @@ if setting.hasPrefix("d") {
 let ponder = variant.hasPrefix("p")
 var duty = 1.0, thinkSim = 0.0
 if ponder {
-    let parts = variant.dropFirst().split(separator: "h")
+    let parts = variant.dropFirst().filter { $0 != "g" && $0 != "s" }.split(separator: "h")
     duty = Double(parts[0])! / 100
     if parts.count > 1 { thinkSim = Double(parts[1])! }
 }
-let useCache = variant == "tt" || ponder
+let useCache = variant.hasPrefix("tt") || ponder
 
 struct RNG { var s: UInt64
     mutating func next() -> UInt64 { s &+= 0x9e3779b97f4a7c15; var z = s; z = (z ^ (z >> 30)) &* 0xbf58476d1ce4e5b9; z = (z ^ (z >> 27)) &* 0x94d049bb133111eb; return z ^ (z >> 31) }
@@ -50,6 +50,9 @@ for g in g0..<g1 {
     var openHash: UInt64 = 1469598103934665603
     for row in board { for c in row { openHash = (openHash ^ UInt64((c.owner ?? 7) * 16 + c.count)) &* 1099511628211 } }
     let cache = NewDuel.SearchCache()
+    // 变体后缀：g = 奇偶保护；s = 最大深度 ≤4 时不预先思考。没有后缀 = 第一版（都没有）
+    cache.parityGuard = variant.contains("g")
+    cache.minUsefulDepth = variant.contains("s") ? 5 : 0
     var st: [String: Double] = [:]
     func add(_ k: String, _ v: Double) { st[k, default: 0] += v }
     while winner == nil && ply < 20000 {

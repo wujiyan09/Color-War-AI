@@ -15,7 +15,18 @@ for old in glob.glob("results/raw/*.jsonl"):
 G=collections.defaultdict(list)
 for r in rows.values(): G[(r["size"],r["setting"],r["variant"])].append(r)
 def elo(s): s=min(max(s,1e-3),1-1e-3); return -400*math.log10(1/s-1)
-names={"tt":"共用置换表（不预先思考）","p25":"预先思考 低25%","p50":"预先思考 中50%","p100":"预先思考 高","p25h3":"预先思考 低25% + 模拟真人每步想3秒"}
+import re
+def vname(v):
+    if v=="nil": return "对照组（新代码，关闭）"
+    g="g" in v.lstrip("p0123456789") or v=="ttg"; sk="s" in v[1:]
+    tag=("v2.1" if g else "v2")
+    if v.startswith("tt"): return f"{tag} 只共用置换表"
+    m=re.match(r"p(\d+)",v); d=int(m.group(1)); h=re.search(r"h(\d+)",v)
+    lvl={25:"低",50:"中",100:"高"}[d]
+    return f"{tag} 预先思考 {lvl}" + (" +模拟真人想3秒" if h else "")
+class N(dict):
+    def get(self,k,d=None): return vname(k)
+names=N()
 out=["| 棋盘 | 设置 | 新版本 | 局数 | 新胜-旧胜 | 未分胜负 | Elo差 [95%区间] | 结论 | 平均步数 | 命中率 | 平均续算深度 | 深度 新/旧 | 节点/秒 旧/新/预想 | 走法相同 | nil=旧 |","|"+"---|"*15]
 verdicts=[]
 for k in sorted(G,key=lambda k:(k[0],k[1],k[2])):
