@@ -91,6 +91,18 @@ extension View {
     }
 }
 
+struct CWGlassRowBackground: View {
+    var body: some View {
+        if #available(iOS 26.0, *) {
+            Rectangle().fill(Color.clear)
+                .glassEffect(.regular, in: Rectangle())
+        } else {
+            Rectangle().fill(.ultraThinMaterial)
+                .overlay(Rectangle().fill(Color.white.opacity(0.04)))
+        }
+    }
+}
+
 // MARK: onChange（两参数版本）
 
 private struct CWOnChangeModifier<V: Equatable>: ViewModifier {
@@ -147,6 +159,7 @@ struct CWPathStack<Element: Hashable, Root: View, Destination: View>: View {
             NavigationStack(path: $path) {
                 root.navigationDestination(for: Element.self) { destination($0) }
             }
+            .cwSoftTopEdge()
         } else {
             NavigationView {
                 root.background(link(at: 0))
@@ -181,6 +194,7 @@ struct CWNavigationStack<Content: View>: View {
     var body: some View {
         if #available(iOS 16.0, *) {
             NavigationStack { content }
+                .cwSoftTopEdge()
         } else {
             NavigationView { content }.navigationViewStyle(.stack)
         }
@@ -207,7 +221,10 @@ extension View {
 
     @ViewBuilder
     func cwNavigationBarBackgroundVisible() -> some View {
-        if #available(iOS 16.0, *) {
+        if #available(iOS 26.0, *) {
+            // iOS 26：顶栏底下不用实心栏背景，统一用 soft 遮罩
+            self.scrollEdgeEffectStyle(.soft, for: .top)
+        } else if #available(iOS 16.0, *) {
             self.toolbarBackground(.visible, for: .navigationBar)
         } else {
             self
@@ -225,13 +242,29 @@ extension View {
         }
     }
 
+    /// iOS 26：顶栏底下的滚动遮罩统一用 soft。
+    @ViewBuilder
+    func cwSoftTopEdge() -> some View {
+        if #available(iOS 26.0, *) {
+            self.scrollEdgeEffectStyle(.soft, for: .top)
+        } else {
+            self
+        }
+    }
+
     @ViewBuilder
     func cwScrollContentBackgroundHidden() -> some View {
         if #available(iOS 16.0, *) {
             self.scrollContentBackground(.hidden)
         } else {
-            self
+            // iOS 15 没有 scrollContentBackground，List 底下的 UITableView 会露出系统灰底
+            self.onAppear { UITableView.appearance().backgroundColor = .clear }
         }
+    }
+
+    /// List 行背景：替换系统默认的灰色分组单元格，改成和其他卡片一样的玻璃。
+    func cwGlassListRow() -> some View {
+        listRowBackground(CWGlassRowBackground())
     }
 
     @ViewBuilder

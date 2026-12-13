@@ -1014,6 +1014,11 @@ struct AvatarView: View {
     }
 }
 
+extension Color {
+    /// 和主背景同一个深蓝（ContentView.background 的底色）。
+    static let cwAccountNavy = Color(red: 0.025, green: 0.055, blue: 0.14)
+}
+
 // MARK: - 玻璃卡片
 
 private struct AccountGlassCard<Content: View>: View {
@@ -1409,6 +1414,7 @@ private struct MatchHistoryView: View {
                         }
                     }
                 }
+                .cwGlassListRow()
             }
             Section {
                 ForEach(store.history) { match in
@@ -1442,6 +1448,7 @@ private struct MatchHistoryView: View {
             } footer: {
                 Text("最近 5 局和你保存的对局可以复盘，复盘只存在这台设备上。")
             }
+            .cwGlassListRow()
         }
         .cwScrollContentBackgroundHidden()
         .navigationTitle("战绩")
@@ -1810,6 +1817,7 @@ private struct FriendsView: View {
                     Text(error).font(.caption).foregroundStyle(.orange)
                 }
             }
+            .cwGlassListRow()
             if !store.friends.incoming.isEmpty {
                 Section("好友申请") {
                     ForEach(store.friends.incoming) { user in
@@ -1825,6 +1833,7 @@ private struct FriendsView: View {
                         }
                     }
                 }
+                .cwGlassListRow()
             }
             Section("我的好友") {
                 if store.friends.friends.isEmpty {
@@ -1857,6 +1866,7 @@ private struct FriendsView: View {
                     }
                 }
             }
+            .cwGlassListRow()
             if !store.friends.outgoing.isEmpty {
                 Section("等待对方同意") {
                     ForEach(store.friends.outgoing) { user in
@@ -1866,6 +1876,7 @@ private struct FriendsView: View {
                         }
                     }
                 }
+                .cwGlassListRow()
             }
         }
         .cwScrollContentBackgroundHidden()
@@ -1977,6 +1988,8 @@ private struct TipSheet: View {
                 Text("微信扫一扫，或截图后在微信里识别").font(.footnote).foregroundStyle(.secondary)
             }
             .padding(24)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.cwAccountNavy.ignoresSafeArea())
             .navigationTitle("微信收款码")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
@@ -2012,6 +2025,7 @@ private struct FriendRecordView: View {
                     }
                 }
             }
+            .cwGlassListRow()
             Section("近一个月") {
                 if let error {
                     Text(error).foregroundStyle(.orange)
@@ -2032,8 +2046,10 @@ private struct FriendRecordView: View {
                     Text("加载中…").foregroundStyle(.secondary)
                 }
             }
+            .cwGlassListRow()
         }
         .cwScrollContentBackgroundHidden()
+        .background(Color.cwAccountNavy.ignoresSafeArea())
         .navigationTitle("\(friend.username) 的战绩")
         .task { await load() }
         .refreshable { await load() }
