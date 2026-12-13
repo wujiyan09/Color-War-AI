@@ -71,7 +71,7 @@ jobs:
           # 基础配置
           plutil -replace CFBundleDevelopmentRegion -string "en" "$PLIST_PATH"
           plutil -replace CFBundleExecutable -string "ColorWarAI" "$PLIST_PATH"
-          plutil -replace CFBundleIdentifier -string "com.example.ColorWarAI" "$PLIST_PATH"
+          plutil -replace CFBundleIdentifier -string "com.wujiyan09.colorwar" "$PLIST_PATH"
           plutil -replace CFBundleInfoDictionaryVersion -string "6.0" "$PLIST_PATH"
           plutil -replace CFBundleName -string "ColorWarAI" "$PLIST_PATH"
           plutil -replace CFBundleDisplayName -string "ColorWarAI" "$PLIST_PATH"
