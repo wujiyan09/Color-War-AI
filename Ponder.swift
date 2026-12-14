@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import UIKit
 
 // MARK: - 预先思考（Pondering）
 // 打开后：真人思考的时候，Bot 在后台先把“真人可能下的每一步”之后自己要走的棋算好，
@@ -7,7 +8,7 @@ import SwiftUI
 // - 不改搜索算法、评估、规则：每一步都是用同一个 AISolver、同样的参数算出来的；
 // - 只缓存“完整算完”的结果：被取消的半截搜索一律丢掉；
 // - 关闭时（默认）完全不跑，对局跟以前一模一样；
-// - 只在本机负责走棋的 Bot 上用（本地对弈 / 派对，联机只有房主）；分析器不用。
+// - 只在 对弈（本机双人）里用；派对、联机和分析器都不用。
 
 final class PonderSettings: ObservableObject {
     static let shared = PonderSettings()
@@ -19,6 +20,35 @@ final class PonderSettings: ObservableObject {
             UserDefaults.standard.set(isOn, forKey: Self.key)
             NotificationCenter.default.post(name: Self.changedNotification, object: nil)
         }
+    }
+
+    private static let capKey = "CW_BotPonderCap"
+    /// 每次真人回合最多预先思考多少秒；0 = 不限。默认 10 秒。
+    static let capChoices: [Int] = [5, 10, 20, 30, 0]
+
+    @Published var capSeconds: Int = {
+        let d = UserDefaults.standard
+        return d.object(forKey: "CW_BotPonderCap") == nil ? 10 : d.integer(forKey: "CW_BotPonderCap")
+    }() {
+        didSet { UserDefaults.standard.set(capSeconds, forKey: Self.capKey) }
+    }
+
+    private static let cpuKey = "CW_BotPonderCPU"
+    /// CPU 占用：0 低（约 25%）/ 1 中（约 50%）/ 2 高（不节流）。默认低。
+    static let cpuNames = ["低", "中", "高"]
+    @Published var cpuLevel: Int = UserDefaults.standard.integer(forKey: "CW_BotPonderCPU") {
+        didSet { UserDefaults.standard.set(cpuLevel, forKey: Self.cpuKey) }
+    }
+    var duty: Double { [0.25, 0.5, 1.0][max(0, min(2, cpuLevel))] }
+
+    /// 低电量模式或电量低于 20% 时不预先思考。
+    static var batteryBlocksPondering: Bool {
+        if ProcessInfo.processInfo.isLowPowerModeEnabled { return true }
+        let device = UIDevice.current
+        if !device.isBatteryMonitoringEnabled { device.isBatteryMonitoringEnabled = true }
+        let level = device.batteryLevel // 模拟器 / 未知时是 -1
+        let charging = device.batteryState == .charging || device.batteryState == .full
+        return level >= 0 && level < 0.20 && !charging
     }
 
     private init() {}
@@ -156,5 +186,30 @@ struct PonderPosition: Sendable {
         }
         next.currentPlayer = activePlayers[nextIdx]
         return next
+    }
+}
+
+
+/// 一次预先思考：一个低优先级线程 + 节流/停止开关。正式搜索前先 cancel 再等它停下。
+final class PonderJob: @unchecked Sendable {
+    let pacer: PonderPacer
+    private let group = DispatchGroup()
+    init(pacer: PonderPacer) { self.pacer = pacer; group.enter() }
+    /// 只用一个线程（最多占一个核），QoS .utility。
+    func start(_ work: @escaping @Sendable () -> Void) {
+        let thread = Thread { [group] in
+            work()
+            group.leave()
+        }
+        thread.qualityOfService = .utility
+        thread.stackSize = 4 << 20
+        thread.name = "cw.ponder"
+        thread.start()
+    }
+    func cancel() { pacer.cancel() }
+    func waitUntilFinished() async {
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            group.notify(queue: .global(qos: .userInitiated)) { c.resume() }
+        }
     }
 }

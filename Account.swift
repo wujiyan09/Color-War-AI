@@ -25,6 +25,8 @@ struct MatchDetail: Codable, Equatable {
     var controllers: [String]
     var colors: [String]
     var winnerName: String?
+    /// 不计排行榜的原因（神经网络 / 预先思考），战绩里显示。
+    var note: String? = nil
 }
 
 struct MatchRecord: Codable, Identifiable, Equatable {
@@ -76,6 +78,7 @@ struct MatchRecord: Codable, Identifiable, Equatable {
         var parts = ["\(modeText)", "\(players)人", "\(boardSize)×\(boardSize)"]
         if let aiLabel, !aiLabel.isEmpty { parts.append(displayAILabel(aiLabel, boardSize: boardSize)) }
         parts.append("\(moves)步")
+        if let note = detail?.note, !note.isEmpty { parts.append(note) }
         return parts.joined(separator: " · ")
     }
 }
@@ -840,6 +843,8 @@ final class MatchRecorder: ObservableObject {
     private var current: MatchReplay?
     private var startedAt = Date()
     private var currentRestored = false
+    /// 这一局开过预先思考 / 用的是神经网络：照常记在本机和服务器，但标记为不计排行榜。
+    private var currentPondered = false
     private let fileURL: URL = {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -857,6 +862,8 @@ final class MatchRecorder: ObservableObject {
     func begin(_ game: GameModel) {
         startedAt = Date()
         currentRestored = false
+        currentPondered = false
+        noteRankingFlags(game)
         let colors = game.colors.map { String($0.toHex().dropFirst().prefix(6)) }
         current = MatchReplay(id: UUID().uuidString, playedAt: Date().timeIntervalSince1970 * 1000, title: "",
                               boardSize: game.boardSize, names: game.playerNames, colors: colors,
@@ -873,8 +880,15 @@ final class MatchRecorder: ObservableObject {
     /// 一步（含连锁）结算完成后调用。
     func recordMove(_ game: GameModel, row: Int, column: Int, player: Int) {
         guard current != nil, game.board.count == current?.boardSize else { return }
+        noteRankingFlags(game)
         current?.moves.append(ReplayMove(row: row, column: column, player: player))
         current?.frames.append(MatchReplay.encode(game.board))
+    }
+
+    private func noteRankingFlags(_ game: GameModel) {
+        let hasAI = game.activePlayerIndices.contains { game.playerTypes[safe: $0]?.isAI == true }
+        guard hasAI, game.gameMode == .duel else { return }
+        if PonderSettings.shared.isOn { currentPondered = true }
     }
 
     /// 对局分出胜负时调用。
@@ -927,14 +941,16 @@ final class MatchRecorder: ObservableObject {
         let detail = MatchDetail(names: active.map { game.playerNames[safe: $0] ?? "玩家" },
                                  controllers: active.map { types[safe: $0]?.displayName ?? "" },
                                  colors: active.map { replay.colors[safe: $0] ?? "808080" },
-                                 winnerName: winnerName)
+                                 winnerName: winnerName,
+                                 note: currentPondered ? "预先思考 · 不计排行" : nil)
+        let unranked = currentRestored || currentPondered
         let record = MatchRecord(id: replay.id, playedAt: replay.playedAt, mode: mode, players: active.count,
                                  boardSize: replay.boardSize, aiKey: aiKey, aiLabel: aiLabel,
                                  moves: replay.moves.count, myMoves: myMoves, result: result,
                                  duration: Int(Date().timeIntervalSince(startedAt)), detail: detail,
                                  moveList: replay.moves.map { [$0.player, $0.row, $0.column] },
                                  finalBoard: replay.frames.last,
-                                 restored: currentRestored ? true : nil)
+                                 restored: unranked ? true : nil)
 
         replay.title = "\(record.resultText) · \(record.summary)"
         replays.insert(replay, at: 0)
