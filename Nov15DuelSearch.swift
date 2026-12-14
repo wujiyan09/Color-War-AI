@@ -83,7 +83,7 @@ struct Nov15DuelSearch {
         parameters(level: level, movesPlayed: movesPlayed).timeMs / 1000
     }
 
-    private struct Entry {
+    fileprivate struct Entry {
         var depth: Int
         var score: Int
         var flag: Int // 0 exact, 1 lower, 2 upper
@@ -96,6 +96,10 @@ struct Nov15DuelSearch {
         var table: [UInt64: Entry] = [:]
         var killers = Array(repeating: [-1, -1], count: maxPly + 1)
         var history = Array(repeating: 0, count: 2 * 144)
+        /// 预先思考专用：节流 + 取消。正常搜索为 nil，行为不变。
+        var pacer: PonderPacer? = nil
+        /// 共用置换表时：只接受和本次剩余深度同奇偶的条目做截断（避免奇偶层评估混用）。正常搜索为 false。
+        var parityGuard = false
     }
     private struct Result { var score: Int; var move: Int }
 
@@ -275,14 +279,17 @@ struct Nov15DuelSearch {
     // stay Color War's via simulate()/terminal().
     private static func search(_ cells: [UInt8], _ side: Int, _ enteredMask: Int, _ depth: Int, _ alphaIn: Int, _ beta: Int, _ ply: Int, _ context: inout Context, _ size: Int, _ allowNull: Bool) -> Result {
         context.nodes += 1
-        if context.nodes & 4095 == 0 && ProcessInfo.processInfo.systemUptime >= context.deadline { context.stopped = true }
+        if context.nodes & 4095 == 0 {
+            if ProcessInfo.processInfo.systemUptime >= context.deadline { context.stopped = true }
+            if let pacer = context.pacer, pacer.tick() { context.stopped = true }
+        }
         if context.stopped { return Result(score: 0, move: -1) }
         if let result = terminal(cells, side, enteredMask, depth) { return Result(score: result, move: -1) }
         if ply >= maxPly { return Result(score: evaluate(cells, side, enteredMask), move: -1) }
         let hash = key(cells, side, enteredMask), cached = context.table[hash]
         let ttMove = cached?.move ?? -1, oldAlpha = alphaIn
         var alpha = alphaIn
-        if let cached, cached.depth >= depth {
+        if let cached, cached.depth >= depth, !context.parityGuard || (cached.depth - depth) & 1 == 0 {
             if cached.flag == 0 { return Result(score: cached.score, move: cached.move) }
             if cached.flag == 1 && cached.score >= beta { return Result(score: cached.score, move: cached.move) }
             if cached.flag == 2 && cached.score <= alpha { return Result(score: cached.score, move: cached.move) }
@@ -364,7 +371,7 @@ struct Nov15DuelSearch {
         }
     }
 
-    static func bestMove(board: AISolver.Board, activePlayers: [Int], currentPlayer: Int, hasEntered: [Bool], level: Int, movesPlayed: Int, openingSeed: String? = nil, strength: Int = maxStrength, weak: Bool = false, rng: () -> Double = { Double.random(in: 0..<1) }, varySeed: String? = nil) -> (Int, Int)? {
+    static func bestMove(board: AISolver.Board, activePlayers: [Int], currentPlayer: Int, hasEntered: [Bool], level: Int, movesPlayed: Int, openingSeed: String? = nil, strength: Int = maxStrength, weak: Bool = false, rng: () -> Double = { Double.random(in: 0..<1) }, varySeed: String? = nil, cache: SearchCache? = nil) -> (Int, Int)? {
         guard (2...12).contains(board.size), activePlayers.count == 2, let side = activePlayers.firstIndex(of: currentPlayer) else { return nil }
         let size = board.size
         var cells = [UInt8](repeating: 0, count: size * size)
@@ -419,13 +426,31 @@ struct Nov15DuelSearch {
         let ordered = moves.sorted { moveOrderScore(cells, $0, side, enteredMask, size, 0, -1, context) > moveOrderScore(cells, $1, side, enteredMask, size, 0, -1, context) }
         var best = ordered[0], depthCompleted = 0
         var completedMoves: [Int] = [], completedScores: [Int] = []
-        for depth in 1...maxDepth {
+        // 预先思考（仅在开关打开时传入 cache）：共用置换表，并从已完成的最深一层继续。
+        let rootKey = key(cells, side, enteredMask)
+        var startDepth = 1
+        if let cache {
+            context.table = cache.takeTable()
+            context.parityGuard = cache.parityGuard
+            if let record = cache.record(rootKey), !record.moves.isEmpty {
+                let usable = min(record.moves.count, maxDepth)
+                completedMoves = Array(record.moves.prefix(usable))
+                completedScores = Array(record.scores.prefix(usable))
+                best = completedMoves[usable - 1]; depthCompleted = usable
+                startDepth = usable + 1
+                if let last = completedScores.last, last > 900_000 || last < -900_000 { startDepth = maxDepth + 1 }
+            }
+            cache.noteSearchStart(resumedDepth: depthCompleted)
+        }
+        defer { cache?.putTable(context.table) }
+        for depth in stride(from: startDepth, through: maxDepth, by: 1) {
             if ProcessInfo.processInfo.systemUptime >= context.deadline || Task.isCancelled { break }
             context.stopped = false
             let result = search(cells, side, enteredMask, depth, -infinity, infinity, 0, &context, size, true)
             if context.stopped || Task.isCancelled || result.move < 0 { break }
             best = result.move; depthCompleted = depth
             completedMoves.append(result.move); completedScores.append(result.score)
+            cache?.setRecord(rootKey, moves: completedMoves, scores: completedScores)
             if result.score > 900_000 || result.score < -900_000 { break }
             let elapsedMs = (ProcessInfo.processInfo.systemUptime - startTime) * 1000
             if depth >= 6 && elapsedMs >= searchParameters.softTimeMs && elapsedMs >= searchParameters.minTimeMs && completedMoves.count >= 3 {
@@ -480,8 +505,144 @@ struct Nov15DuelSearch {
                 best = candidates[Int(seededUnit(varySeed, movesPlayed) * Double(candidates.count)) % candidates.count]
             }
         }
+        cache?.noteSearchEnd(depth: depthCompleted, nodes: context.nodes)
         _ = depthCompleted
         return (best / size, best % size)
+    }
+
+    // MARK: - 预先思考（pondering）
+
+    /// 一局里共用的搜索缓存：置换表 + 每个局面已完成的迭代加深结果。
+    /// 预先思考和正式搜索不会同时用它（正式搜索前先等预先思考停下）。
+    final class SearchCache: @unchecked Sendable {
+        struct Record { var moves: [Int]; var scores: [Int] }
+        private let lock = NSLock()
+        private var table: [UInt64: Entry] = [:]
+        private var records: [UInt64: Record] = [:]
+        /// 置换表条目上限，超过就清空（iPad mini 4 内存只有 2GB）。
+        static let maxEntries = 400_000
+        /// 置换表截断只用同奇偶深度的条目（默认开）。
+        var parityGuard = true
+        /// 预先思考的最浅深度；最大深度不超过它时不预先思考（只会改变走法，不会算得更深）。
+        var minUsefulDepth = 5
+        // 统计（测试用）
+        private(set) var lastResumedDepth = 0
+        private(set) var lastDepth = 0
+        private(set) var lastNodes = 0
+        private(set) var ponderNodes = 0
+        init() {}
+        fileprivate func takeTable() -> [UInt64: Entry] {
+            lock.lock(); defer { lock.unlock() }
+            let t = table; table = [:]; return t
+        }
+        fileprivate func putTable(_ t: [UInt64: Entry]) {
+            lock.lock(); defer { lock.unlock() }
+            table = t.count > Self.maxEntries ? [:] : t
+            if records.count > 20_000 { records.removeAll() }
+        }
+        fileprivate func record(_ key: UInt64) -> Record? {
+            lock.lock(); defer { lock.unlock() }
+            return records[key]
+        }
+        fileprivate func setRecord(_ key: UInt64, moves: [Int], scores: [Int]) {
+            lock.lock(); defer { lock.unlock() }
+            records[key] = Record(moves: moves, scores: scores)
+        }
+        fileprivate func noteSearchStart(resumedDepth: Int) {
+            lock.lock(); lastResumedDepth = resumedDepth; lock.unlock()
+        }
+        fileprivate func noteSearchEnd(depth: Int, nodes: Int) {
+            lock.lock(); lastDepth = depth; lastNodes = nodes; lock.unlock()
+        }
+        fileprivate func addPonderNodes(_ n: Int) {
+            lock.lock(); ponderNodes += n; lock.unlock()
+        }
+        func clear() {
+            lock.lock(); table = [:]; records = [:]; lock.unlock()
+        }
+    }
+
+    /// 真人思考时，Bot 预先算出自己对真人每一种走法的回应：
+    /// 先把所有回应都浅搜到 baseDepth（广度优先），再按可能性加深。
+    /// 结果只进 cache；Bot 正式走棋时 bestMove(cache:) 从中继续，搜索算法本身不变。
+    static func ponderReplies(board: AISolver.Board, activePlayers: [Int], humanPlayer: Int, hasEntered: [Bool],
+                              movesPlayed: Int, strength: Int = maxStrength, openingSeed: String? = nil,
+                              cache: SearchCache, pacer: PonderPacer, baseDepth: Int = 4) {
+        guard (2...12).contains(board.size), activePlayers.count == 2,
+              let human = activePlayers.firstIndex(of: humanPlayer) else { return }
+        let size = board.size
+        var cells = [UInt8](repeating: 0, count: size * size)
+        for index in cells.indices {
+            let value = board.cells[index]
+            guard let local = activePlayers.firstIndex(of: value.owner ?? -1), value.count > 0 else { continue }
+            cells[index] = encode(local, min(15, value.count))
+        }
+        var enteredMask = 0
+        for sideIndex in 0..<2 {
+            let player = activePlayers[sideIndex]
+            if player < hasEntered.count && hasEntered[player] { enteredMask |= 1 << sideIndex }
+        }
+        if terminal(cells, human, enteredMask, 0) != nil { return }
+        let bot = 1 - human
+        let maxDepth = capped(parameters(level: 3, movesPlayed: movesPlayed + 1), strength: strength).maxDepth
+        if maxDepth < cache.minUsefulDepth { return }
+        let scratch = Context(deadline: .infinity)
+        let humanMoves = legalMoves(cells, human, enteredMask, size)
+            .sorted { moveOrderScore(cells, $0, human, enteredMask, size, 0, -1, scratch) > moveOrderScore(cells, $1, human, enteredMask, size, 0, -1, scratch) }
+        var children: [(cells: [UInt8], entered: Int, key: UInt64)] = []
+        for move in humanMoves {
+            let next = simulate(cells, move, human, enteredMask, size)
+            if terminal(next.cells, bot, next.entered, 0) != nil { continue }
+            let botMoves = legalMoves(next.cells, bot, next.entered, size)
+            if botMoves.count <= 1 { continue }
+            // 开局库会直接给出的局面不用算。
+            if let seed = openingSeed, next.entered == 3, movesPlayed + 1 < 30 {
+                let firstSide = (movesPlayed + 1).isMultiple(of: 2) ? bot : 1 - bot
+                let ownMoves = bot == firstSide ? (movesPlayed + 2) / 2 : (movesPlayed + 1) / 2
+                if ownMoves < 12 {
+                    let driveCells = next.cells.map { code -> UInt8 in
+                        code == 0 ? 0 : UInt8((owner(code) == 1 ? 0x80 : 0) | (Int(code) & 0x0f))
+                    }
+                    if let opening = DriveOpeningBook.nextOwnedMove(cells: driveCells, size: size, side: bot,
+                                                                    startIndex: ownMoves, seed: seed),
+                       botMoves.contains(opening) { continue }
+                }
+            }
+            children.append((next.cells, next.entered, key(next.cells, bot, next.entered)))
+        }
+        guard !children.isEmpty else { return }
+        func deepen(_ child: (cells: [UInt8], entered: Int, key: UInt64), to target: Int) -> Bool {
+            let record = cache.record(child.key)
+            var moves = record?.moves ?? [], scores = record?.scores ?? []
+            if let last = scores.last, last > 900_000 || last < -900_000 { return true }
+            guard moves.count < target else { return true }
+            var context = Context(deadline: .infinity)
+            context.pacer = pacer
+            context.parityGuard = cache.parityGuard
+            context.table = cache.takeTable()
+            defer { cache.addPonderNodes(context.nodes); cache.putTable(context.table) }
+            for depth in (moves.count + 1)...target {
+                context.stopped = false
+                let result = search(child.cells, bot, child.entered, depth, -infinity, infinity, 0, &context, size, true)
+                if context.stopped || result.move < 0 { return false }
+                moves.append(result.move); scores.append(result.score)
+                cache.setRecord(child.key, moves: moves, scores: scores)
+                if result.score > 900_000 || result.score < -900_000 { break }
+            }
+            return true
+        }
+        // 1) 广度优先：所有回应先浅搜。
+        let base = min(baseDepth, maxDepth)
+        for child in children where !deepen(child, to: base) { return }
+        // 2) 按可能性加深：Bot 分数越低的走法，真人越可能走，先算、算得更深。
+        guard maxDepth > base else { return }
+        for round in (base + 1)...maxDepth {
+            let ranked = children.sorted { (cache.record($0.key)?.scores.last ?? 0) < (cache.record($1.key)?.scores.last ?? 0) }
+            for (rank, child) in ranked.enumerated() {
+                let target = min(maxDepth, round + (rank < 3 ? 2 : rank < 8 ? 1 : 0))
+                if !deepen(child, to: target) { return }
+            }
+        }
     }
 
     static let varyPlies = 20
@@ -499,4 +660,43 @@ struct Nov15DuelSearch {
     }
 }
 
+/// 预先思考的节流和停止开关：只在一个低优先级线程上跑，
+/// 每算一小段（约 20ms）就按占用比例休息；取消或到上限时间就停。
+final class PonderPacer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+    /// 0 < duty ≤ 1。1 = 不节流。
+    let duty: Double
+    let deadline: TimeInterval
+    private var sliceStart = ProcessInfo.processInfo.systemUptime
+    private(set) var busySeconds = 0.0
+    private(set) var sleptSeconds = 0.0
 
+    init(duty: Double, maxSeconds: TimeInterval?) {
+        self.duty = max(0.05, min(1, duty))
+        self.deadline = maxSeconds.map { ProcessInfo.processInfo.systemUptime + $0 } ?? .infinity
+    }
+    func cancel() { lock.lock(); cancelled = true; lock.unlock() }
+    var isCancelled: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return cancelled || ProcessInfo.processInfo.systemUptime >= deadline
+    }
+    /// 搜索每 4096 个节点调用一次。返回 true 表示该停了。
+    func tick() -> Bool {
+        if isCancelled { return true }
+        guard duty < 1 else { return false }
+        let now = ProcessInfo.processInfo.systemUptime
+        let busy = now - sliceStart
+        guard busy >= 0.02 else { return false }
+        busySeconds += busy
+        var rest = busy * (1 - duty) / duty
+        while rest > 0 {
+            if isCancelled { return true }
+            let chunk = min(rest, 0.01)
+            Thread.sleep(forTimeInterval: chunk)
+            rest -= chunk; sleptSeconds += chunk
+        }
+        sliceStart = ProcessInfo.processInfo.systemUptime
+        return isCancelled
+    }
+}

@@ -141,8 +141,12 @@ final class GameModel: ObservableObject {
     private var aiTask: Task<Void, Never>? = nil
     /// 预先思考（Ponder.swift）：后台任务 + 已经算好的 Bot 应手。
     private var ponderTask: Task<Void, Never>? = nil
+    /// 对弈引擎（Nov15DuelSearch）的预先思考：单线程任务 + 本局共用的置换表/迭代结果。
+    private var ponderJob: PonderJob? = nil
+    private var duelSearchCache = Nov15DuelSearch.SearchCache()
     private var ponderCache: [PonderKey: (Int, Int)] = [:]
     private var ponderObservers: [NSObjectProtocol] = []
+    private var ponderGeneration = 0
     private var saveWorkItem: DispatchWorkItem? = nil
     private var isRestoringArchive = false
     /// Set while re-applying the server's replayed startGame after a room resume, so the
@@ -801,6 +805,7 @@ final class GameModel: ObservableObject {
         aiTask = nil
         cancelPondering()
         ponderCache.removeAll()
+        duelSearchCache = Nov15DuelSearch.SearchCache()
         actionQueue.removeAll()
         flyingOrbs.removeAll()
         emphasizedCells.removeAll()
@@ -881,6 +886,7 @@ final class GameModel: ObservableObject {
         aiTask = nil
         cancelPondering()
         ponderCache.removeAll()
+        duelSearchCache = Nov15DuelSearch.SearchCache()
         actionQueue.removeAll()
         flyingOrbs.removeAll()
         emphasizedCells.removeAll()
@@ -1259,14 +1265,18 @@ final class GameModel: ObservableObject {
                 return
             }
 
-            // 预先思考命中：局面和所有参数完全一样，直接用后台已经算好的这一步
-            if PonderSettings.shared.isOn, let pondered = self.ponderCache[self.ponderKey(player: targetPlayer, type: currentType, isWS: isWS)] {
-                if !Task.isCancelled {
-                    if self.currentGameSessionID == sessionID && self.currentPlayer == targetPlayer && self.isGameInPlay {
-                        self.play(row: pondered.0, column: pondered.1, isAIMove: true)
-                    }
+            // 预先思考开着：先等后台线程停下，再把本局共用的缓存交给对弈引擎（从已算好的最深一层继续）。
+            var duelCache: Nov15DuelSearch.SearchCache? = nil
+            if PonderSettings.shared.isOn, self.gameMode == .duel, !isWS,
+               GameModel.usesDuelEngine(type: currentType, activePlayers: activePlayerIndices,
+                                        isLocalDuelMode: self.isLocalDuelMode, isWS: isWS, duelStrength: self.duelBotStrength) {
+                if let job = self.ponderJob {
+                    job.cancel()
+                    await job.waitUntilFinished()
+                    if self.ponderJob === job { self.ponderJob = nil }
                 }
-                return
+                if Task.isCancelled { return }
+                duelCache = self.duelSearchCache
             }
 
             let solver = GameModel.makeBotSolver(
@@ -1283,7 +1293,8 @@ final class GameModel: ObservableObject {
                 movesPlayed: self.localDuelMoveCount,
                 duelStrength: self.duelBotStrength,
                 sessionID: self.currentGameSessionID,
-                playerTypes: self.playerTypes
+                playerTypes: self.playerTypes,
+                duelCache: duelCache
             )
 
             // AISolver 是 Sendable struct，calculateBestMove 是 nonisolated async，
@@ -1308,7 +1319,8 @@ final class GameModel: ObservableObject {
                                           board: [[Cell]], hasEntered: [Bool], eliminated: [Bool],
                                           isLocalDuelMode: Bool, isWS: Bool, movesPlayed: Int,
                                           duelStrength: Int, sessionID: UUID,
-                                          playerTypes: [PlayerControlType]) -> AISolver {
+                                          playerTypes: [PlayerControlType],
+                                          duelCache: Nov15DuelSearch.SearchCache? = nil) -> AISolver {
         AISolver(
             boardSize: boardSize,
             activePlayers: activePlayers,
@@ -1325,7 +1337,8 @@ final class GameModel: ObservableObject {
             // Anti-memorisation: local vs-AI games only (2 seats, exactly 1 human). Same as web.
             varySeed: !isWS && activePlayers.count == 2
                 && activePlayers.filter({ playerTypes[safe: $0] == .human }).count == 1
-                ? "local-\(sessionID.uuidString)" : nil
+                ? "local-\(sessionID.uuidString)" : nil,
+            duelCache: duelCache
         )
     }
 
@@ -1339,6 +1352,15 @@ final class GameModel: ObservableObject {
     func cancelPondering() {
         ponderTask?.cancel()
         ponderTask = nil
+        ponderJob?.cancel()
+    }
+
+    /// 这个 Bot 走棋是否走 Nov15DuelSearch 的对弈分支（和 AISolver.calculateBestMove 的条件一样）。
+    nonisolated static func usesDuelEngine(type: PlayerControlType, activePlayers: [Int], isLocalDuelMode: Bool,
+                                           isWS: Bool, duelStrength: Int) -> Bool {
+        guard type == .driveBot, activePlayers.count == 2 else { return false }
+        if isLocalDuelMode && !isWS && duelStrength == DuelBeginnerBot.strength { return false }
+        return true
     }
 
     private func installPonderObserversIfNeeded() {
@@ -1353,6 +1375,12 @@ final class GameModel: ObservableObject {
                 if self.playerTypes[safe: self.currentPlayer]?.isAI == false { self.startPonderingIfEnabled() }
             }
         })
+        ponderObservers.append(center.addObserver(forName: Notification.Name.NSProcessInfoPowerStateDidChange, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in if PonderSettings.batteryBlocksPondering { self?.cancelPondering() } }
+        })
+        ponderObservers.append(center.addObserver(forName: UIDevice.batteryLevelDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in if PonderSettings.batteryBlocksPondering { self?.cancelPondering() } }
+        })
         ponderObservers.append(center.addObserver(forName: PonderSettings.changedNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
@@ -1361,6 +1389,7 @@ final class GameModel: ObservableObject {
                 } else {
                     self.cancelPondering()
                     self.ponderCache.removeAll()
+                    self.duelSearchCache = Nov15DuelSearch.SearchCache()
                 }
             }
         })
@@ -1371,69 +1400,44 @@ final class GameModel: ObservableObject {
         installPonderObserversIfNeeded()
         cancelPondering()
         guard PonderSettings.shared.isOn, isGameInPlay, winnerIndex == nil, !isProcessingCascade else { return }
-        guard gameMode == .duel || gameMode == .party || gameMode == .online else { return }
+        // 只在 对弈（本机双人）里预先思考；派对 / 联机完全不跑。
+        guard gameMode == .duel, !isOnlineLinked else { return }
         let isWS = isOnlineLinked
         if isWS && !WebSocketNetworkManager.shared.isHost { return }
         guard !isRemoteSessionSuspended else { return }
         guard playerTypes.contains(where: { $0.isAI }) else { return }
         if UIApplication.shared.applicationState == .background { return }
+        if PonderSettings.batteryBlocksPondering { return }
+        let capSeconds = PonderSettings.shared.capSeconds
 
         ponderCache.removeAll()
         let session = currentGameSessionID
         let types = playerTypes
         let active = activePlayerIndices
         let size = boardSize
-        let aiLevel = aiDifficultyLevel
         let strength = duelBotStrength
         let localDuel = isLocalDuelMode
-        let root = PonderPosition(board: board, hasEntered: hasEntered, eliminated: eliminated,
-                                  currentPlayer: currentPlayer, movesPlayed: localDuelMoveCount, isGameOver: false)
 
-        ponderTask = Task.detached(priority: .utility) { [weak self] in
-            let moves = PonderPosition.legalMoves(board: root.board, player: root.currentPlayer, eliminated: root.eliminated)
-            guard !moves.isEmpty else { return }
-
-            // 先猜真人最可能下的一步（用下一个 Bot 自己的引擎替真人想），先算这一步之后的应手，再算其余的。
-            var order = moves
-            if let firstReply = moves.first.flatMap({ m in root.after(row: m.0, column: m.1, activePlayers: active, playerTypes: types) }),
-               !firstReply.isGameOver, let botType = types[safe: firstReply.currentPlayer], botType.isAI {
-                let guesser = GameModel.makeBotSolver(boardSize: size, activePlayers: active, currentPlayer: root.currentPlayer,
-                                                      playerType: botType, aiLevel: aiLevel, board: root.board,
-                                                      hasEntered: root.hasEntered, eliminated: root.eliminated,
-                                                      isLocalDuelMode: localDuel, isWS: isWS, movesPlayed: root.movesPlayed,
-                                                      duelStrength: strength, sessionID: session, playerTypes: types)
-                if let guess = await guesser.calculateBestMove(), !Task.isCancelled,
-                   let i = order.firstIndex(where: { $0 == guess }) {
-                    order.insert(order.remove(at: i), at: 0)
-                }
-            }
-
-            for move in order {
-                if Task.isCancelled { return }
-                guard PonderSettings.shared.isOn else { return }
-                guard let next = root.after(row: move.0, column: move.1, activePlayers: active, playerTypes: types),
-                      !next.isGameOver,
-                      let botType = types[safe: next.currentPlayer], botType.isAI else { continue }
-                // 双人「入门」本来就是瞬间出棋，不用预先思考
-                if botType == .driveBot && localDuel && !isWS && active.count == 2 && strength == DuelBeginnerBot.strength { continue }
-
-                let solver = GameModel.makeBotSolver(boardSize: size, activePlayers: active, currentPlayer: next.currentPlayer,
-                                                     playerType: botType, aiLevel: aiLevel, board: next.board,
-                                                     hasEntered: next.hasEntered, eliminated: next.eliminated,
-                                                     isLocalDuelMode: localDuel, isWS: isWS, movesPlayed: next.movesPlayed,
-                                                     duelStrength: strength, sessionID: session, playerTypes: types)
-                let reply = await solver.calculateBestMove()
-                // 被取消的半截搜索不算数
-                if Task.isCancelled { return }
-                guard let reply else { continue }
-                let key = PonderKey(session: session, player: next.currentPlayer, playerType: botType, aiLevel: aiLevel,
-                                    duelStrength: strength, isWS: isWS, isLocalDuelMode: localDuel,
-                                    movesPlayed: next.movesPlayed, activePlayers: active, playerTypes: types,
-                                    hasEntered: next.hasEntered, eliminated: next.eliminated, board: next.board)
-                await MainActor.run {
-                    guard let self, self.currentGameSessionID == session else { return }
-                    self.ponderCache[key] = reply
-                }
+        // 对弈引擎：广度优先预先思考（先把真人每一步之后的局面都浅搜，再按可能性加深），
+        // 结果进本局共用的置换表；轮到 Bot 时从已完成的最深一层继续。单线程、按 CPU 占用节流、到上限就停。
+        if let bot = active.first(where: { $0 != currentPlayer }), active.count == 2, let botType = types[safe: bot],
+           GameModel.usesDuelEngine(type: botType, activePlayers: active, isLocalDuelMode: localDuel,
+                                    isWS: isWS, duelStrength: strength) {
+            let soloLocalDuel = localDuel && !isWS
+            let job = PonderJob(pacer: PonderPacer(duty: PonderSettings.shared.duty,
+                                                   maxSeconds: capSeconds > 0 ? TimeInterval(capSeconds) : nil))
+            let cache = duelSearchCache
+            let human = currentPlayer
+            let entered = hasEntered
+            let moves = localDuelMoveCount
+            let simBoard = AISolver.Board(cells: board.flatMap { $0.map { AISolver.SimCell(owner: $0.owner, count: $0.count) } }, size: size)
+            let seed = soloLocalDuel ? "local-\(session.uuidString)" : nil
+            let duelStrength = soloLocalDuel ? strength : Nov15DuelSearch.maxStrength
+            ponderJob = job
+            job.start {
+                Nov15DuelSearch.ponderReplies(board: simBoard, activePlayers: active, humanPlayer: human,
+                                              hasEntered: entered, movesPlayed: moves, strength: duelStrength,
+                                              openingSeed: seed, cache: cache, pacer: job.pacer)
             }
         }
     }
