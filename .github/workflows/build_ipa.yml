@@ -50,9 +50,12 @@ jobs:
             printf "APPL????" > "$APP_DIR/PkgInfo"
           fi
 
-          # Bot -1 神经网络权重：直接放进 .app 根目录（SwiftPM 资源包不一定会打进 IPA）
-          if [ -f Resources/ColorWarAZ90.bin ]; then
-            cp Resources/ColorWarAZ90.bin "$APP_DIR/ColorWarAZ90.bin"
+          # Bot -1 CoreML 模型：编译成 .mlmodelc 放进 .app 根目录（SwiftPM 资源包不一定会打进 IPA）；
+          # 同时放一份 .mlmodel，编译失败时 App 会在设备上自己编译。
+          if [ -f Resources/ColorWarAZ90.mlmodel ]; then
+            cp Resources/ColorWarAZ90.mlmodel "$APP_DIR/ColorWarAZ90.mlmodel"
+            xcrun coremlcompiler compile Resources/ColorWarAZ90.mlmodel "$APP_DIR/" || echo "coremlcompiler failed, app will compile on device"
+            ls -la "$APP_DIR" | grep -i ColorWarAZ || true
           fi
 
           PLIST_PATH="$APP_DIR/Info.plist"
