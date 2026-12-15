@@ -460,8 +460,6 @@ struct AISolver: Sendable {
     let openingSeed: String
     /// Anti-memorisation seed (local vs-AI games only; see Nov15DuelSearch.varyPlies).
     let varySeed: String?
-    /// 预先思考开着时由 GameModel 传入（本局共用置换表 + 已完成的迭代）。nil = 原来的搜索。
-    let duelCache: Nov15DuelSearch.SearchCache?
     private let searchTimeLimitOverride: TimeInterval?
     private let directBotpickSearch: Bool
     private let searchDeadline: TimeInterval
@@ -484,10 +482,8 @@ struct AISolver: Sendable {
          openingSeed: String = "local",
          searchTimeLimitOverride: TimeInterval? = nil,
          directBotpickSearch: Bool = false,
-         varySeed: String? = nil,
-         duelCache: Nov15DuelSearch.SearchCache? = nil) {
+         varySeed: String? = nil) {
         self.varySeed = varySeed
-        self.duelCache = duelCache
         self.boardSize = boardSize
         self.activePlayers = activePlayers
         self.currentPlayer = currentPlayer
@@ -585,7 +581,7 @@ struct AISolver: Sendable {
                                                 level: 3, movesPlayed: localDuelMovesPlayed,
                                                 openingSeed: isLocalDuelMode ? openingSeed : nil,
                                                 strength: isLocalDuelMode ? duelStrength : Nov15DuelSearch.maxStrength,
-                                                varySeed: varySeed, cache: duelCache)
+                                                varySeed: varySeed)
             }
             return DriveDuelSearch.bestMove(board: board, activePlayers: activePlayers,
                                             currentPlayer: currentPlayer,
