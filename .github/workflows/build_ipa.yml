@@ -50,6 +50,11 @@ jobs:
             printf "APPL????" > "$APP_DIR/PkgInfo"
           fi
 
+          # Bot -1 神经网络权重：直接放进 .app 根目录（SwiftPM 资源包不一定会打进 IPA）
+          if [ -f Resources/ColorWarAZ90.bin ]; then
+            cp Resources/ColorWarAZ90.bin "$APP_DIR/ColorWarAZ90.bin"
+          fi
+
           PLIST_PATH="$APP_DIR/Info.plist"
           if [ ! -f "$PLIST_PATH" ]; then
             plutil -create xml1 "$PLIST_PATH"
