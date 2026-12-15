@@ -903,10 +903,10 @@ final class MatchRecorder: ObservableObject {
                 // 派对里的 1v1 Bot 3：标签只写“Bot 3”（不是双人的 Bot 0 · 难度）；aiKey 暂不变，不动排行榜
                 aiKey = "bot3-s\(game.duelBotStrength)"
                 aiLabel = "Bot 3"
-            case .driveBot where game.neuralActiveThisGame:
+            case .driveBot where game.seatUsesNeural(aiSeat):
                 // Bot -1（神经网络）：单独的 aiKey，自成一组排行榜，不和 Bot 0 混在一起
-                aiKey = AZBot.aiKey(game.duelBotStrength)
-                aiLabel = "Bot -1 · " + (game.duelBotStrength == DuelBeginnerBot.strength ? DuelBeginnerBot.name : Nov15DuelSearch.strengthName(game.duelBotStrength))
+                aiKey = AZBot.aiKey(game.duelNNStrength)
+                aiLabel = "Bot -1 · " + (game.duelNNStrength == DuelBeginnerBot.strength ? DuelBeginnerBot.name : Nov15DuelSearch.strengthName(game.duelNNStrength))
             case .driveBot:
                 if game.duelBotStrength == DuelBeginnerBot.strength {
                     aiKey = DuelBeginnerBot.aiKey      // 入门单独一个榜

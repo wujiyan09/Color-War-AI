@@ -37,17 +37,33 @@ final class GameModel: ObservableObject {
             }
         }
     }
-    /// 对弈双人 Bot 用哪个引擎：0 = Bot 0（算法搜索），1 = Bot -1（神经网络 + MCTS，只支持 6×6）。
-    @Published var duelBotEngine: Int = UserDefaults.standard.integer(forKey: "CW_Duel_BotEngine") {
-        didSet { UserDefaults.standard.set(duelBotEngine, forKey: "CW_Duel_BotEngine") }
+    /// 对弈里每个座位（0 = 玩家 1，1 = 玩家 2）的 Bot 是不是 Bot -1（神经网络 + MCTS，只支持 6×6）。
+    @Published var duelNeuralSeats: [Bool] = [
+        UserDefaults.standard.bool(forKey: "CW_Duel_NNSeat0"),
+        UserDefaults.standard.bool(forKey: "CW_Duel_NNSeat1")
+    ] {
+        didSet {
+            UserDefaults.standard.set(duelNeuralSeats.first ?? false, forKey: "CW_Duel_NNSeat0")
+            UserDefaults.standard.set(duelNeuralSeats.count > 1 ? duelNeuralSeats[1] : false, forKey: "CW_Duel_NNSeat1")
+        }
     }
-    /// 现在这局双人 Bot 实际用 Bot -1（选了 Bot -1 且棋盘是 6×6）。
-    var usesNeuralDuelBot: Bool { duelBotEngine == 1 && boardSize == AZBot.boardSize && AZBot.isUsable }
+    /// Bot -1 自己的难度（0 入门 … 4 困难+），和 Bot 0 的分开存。
+    @Published var duelNNStrength: Int = {
+        guard UserDefaults.standard.object(forKey: "CW_Duel_NNStrength") != nil else { return Nov15DuelSearch.maxStrength }
+        return max(0, min(Nov15DuelSearch.maxStrength, UserDefaults.standard.integer(forKey: "CW_Duel_NNStrength")))
+    }() {
+        didSet { UserDefaults.standard.set(duelNNStrength, forKey: "CW_Duel_NNStrength") }
+    }
     /// 本局 Bot -1 因为太慢被截断的步数，累计 3 步就判定这台设备不能用。
     private var neuralSlowMoves = 0
-    /// 这一局开局时用了 Bot -1：中途被判定变灰也下完这一局，不中途换成 Bot 0。
+    /// 这一局 Bot -1 已经开始下：中途被判定变灰也下完这一局，不中途换成 Bot 0。
     private var neuralLockedSession: UUID?
-    var neuralActiveThisGame: Bool { usesNeuralDuelBot || (neuralLockedSession != nil && neuralLockedSession == currentGameSessionID) }
+    /// 这个座位在当前对弈里是不是 Bot -1。
+    func seatUsesNeural(_ seat: Int) -> Bool {
+        guard isLocalDuelMode, boardSize == AZBot.boardSize, (0..<2).contains(seat), duelNeuralSeats.indices.contains(seat),
+              duelNeuralSeats[seat], playerTypes.indices.contains(seat), playerTypes[seat] == .driveBot else { return false }
+        return AZBot.isUsable || neuralLockedSession == currentGameSessionID
+    }
     @Published var aiDifficultyLevel: AIDifficultyLevel {
         didSet {
             UserDefaults.standard.set(aiDifficultyLevel.rawValue, forKey: "CW_Saved_AIDifficultyLevel")
@@ -1237,13 +1253,13 @@ final class GameModel: ObservableObject {
 
             // 双人 Bot -1：神经网络 + MCTS（只在 6×6；权重没加载到就退回 Bot 0）
             if currentType == .driveBot && self.isLocalDuelMode && !isWS && activePlayerIndices.count == 2
-                && self.neuralActiveThisGame && self.boardSize == AZBot.boardSize {
+                && self.seatUsesNeural(targetPlayer) {
                 if self.neuralLockedSession != sessionID {
                     self.neuralLockedSession = sessionID
                     self.neuralSlowMoves = 0
                 }
                 let snapshot = (board: board, players: activePlayerIndices, entered: hasEntered)
-                let strength = self.duelBotStrength
+                let strength = self.duelNNStrength
                 let botMoves = self.localDuelMoveCount / 2
                 let started = Date()
                 let move = await Task.detached(priority: .userInitiated) {
@@ -1253,7 +1269,7 @@ final class GameModel: ObservableObject {
                 guard let move else {
                     // 推理失败：Bot -1 以后变灰，这局安全结束回到菜单（不卡住、不闪退）
                     AZBot.markUnusable()
-                    self.duelBotEngine = 0
+                    self.duelNeuralSeats = [false, false]
                     self.exitToMenu()
                     return
                 }

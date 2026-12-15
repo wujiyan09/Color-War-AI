@@ -1220,8 +1220,6 @@ struct DualPlayerSetupView: View {
     let onStartGame: () -> Void
 
     private let supportedBoardSizes = [6, 9, 12]
-    /// 设置页里选了 Bot -1 且棋盘是 6×6（开局后真正用 Bot -1）
-    private var neuralSelected: Bool { game.duelBotEngine == 1 && boardSize == AZBot.boardSize && AZBot.isUsable }
 
     private func nearestSupportedBoardSize(to size: Int) -> Int {
         supportedBoardSizes.min { abs($0 - size) < abs($1 - size) } ?? 6
@@ -1229,47 +1227,84 @@ struct DualPlayerSetupView: View {
 
     // Duel mode: human or the Drive-method Bot 3 only. Bot 1/2 stay in party mode.
     private let selectableBotTypes: [PlayerControlType] = [.human, .driveBot]
-    private func duelEngineButton(title: String, engine: Int, enabled: Bool) -> some View {
-        let selected = enabled && (engine == 1 ? game.duelBotEngine == 1 : game.duelBotEngine != 1 || !AZBot.isUsable)
-        return Button {
-            Haptics.shared.lightImpact()
-            game.duelBotEngine = engine
-        } label: {
-            Text(title)
-                .font(.caption.weight(.semibold))
-                .foregroundColor(.white.opacity(enabled ? 1 : 0.35))
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 8)
-                .background(
-                    RoundedRectangle(cornerRadius: 10)
-                        .fill(Color.white.opacity(selected ? 0.25 : 0.06))
-                )
+    /// Bot -1 现在能不能选：6×6 且没变灰
+    private var neuralSelectable: Bool { boardSize == AZBot.boardSize && AZBot.isUsable }
+
+    private func seatIsNeural(_ seat: Int, _ type: PlayerControlType) -> Bool {
+        type == .driveBot && neuralSelectable && game.duelNeuralSeats.indices.contains(seat) && game.duelNeuralSeats[seat]
+    }
+
+    private func setSeatNeural(_ seat: Int, _ on: Bool) {
+        guard game.duelNeuralSeats.indices.contains(seat), game.duelNeuralSeats[seat] != on else { return }
+        game.duelNeuralSeats[seat] = on
+    }
+
+    private func seatName(_ seat: Int, _ type: PlayerControlType) -> String {
+        seatIsNeural(seat, type) ? AZBot.displayName : duelDisplayName(type)
+    }
+
+    private func difficultyCard(title: String, detail: String, value: Binding<Int>, enabled: Bool, note: String?) -> some View {
+        VStack(spacing: 10) {
+            HStack {
+                Text(title)
+                    .font(.subheadline.bold())
+                    .foregroundColor(.white)
+                Spacer()
+                Text(detail)
+                    .font(.caption)
+                    .foregroundColor(.white.opacity(0.7))
+            }
+            Slider(
+                value: Binding<Double>(
+                    get: { Double(value.wrappedValue) },
+                    set: { value.wrappedValue = Int($0.rounded()) }
+                ),
+                in: Double(DuelBeginnerBot.strength)...Double(Nov15DuelSearch.maxStrength),
+                step: 1
+            )
+            .tint(Color.darkNavyBlue)
+            .disabled(!enabled)
+            if let note {
+                Text(note)
+                    .font(.caption)
+                    .foregroundColor(.white.opacity(0.7))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
-        .buttonStyle(.plain)
-        .disabled(!enabled)
+        .padding(12)
+        .opacity(enabled ? 1 : 0.45)
+        .cwGlass(.regular.interactive(), in: .rect(cornerRadius: PlayerPreset.cardCornerRadius))
     }
 
     /// 双人（对弈）里 Bot 3 显示为 Bot 0（只改显示，引擎和 aiKey 不变）。
     private func duelDisplayName(_ type: PlayerControlType) -> String {
-        type == .driveBot ? (neuralSelected ? AZBot.displayName : "Bot 0") : type.displayName
+        type == .driveBot ? "Bot 0" : type.displayName
     }
 
-    private func playerCard(title: String, type: Binding<PlayerControlType>, color: Color, icon: String) -> some View {
+    private func playerCard(title: String, seat: Int, type: Binding<PlayerControlType>, color: Color, icon: String) -> some View {
         Button {
             Haptics.shared.lightImpact()
             withAnimation(.spring(response: 0.32, dampingFraction: 0.72)) {
-                let current = selectableBotTypes.firstIndex(of: type.wrappedValue) ?? 0
-                type.wrappedValue = selectableBotTypes[(current + 1) % selectableBotTypes.count]
+                // 真人 → Bot 0 → Bot -1 → 真人；Bot -1 不能用（变灰或不是 6×6）就跳过
+                if type.wrappedValue != .driveBot {
+                    type.wrappedValue = .driveBot
+                    setSeatNeural(seat, false)
+                } else if !seatIsNeural(seat, type.wrappedValue) && neuralSelectable {
+                    setSeatNeural(seat, true)
+                } else {
+                    type.wrappedValue = .human
+                    setSeatNeural(seat, false)
+                }
             }
         } label: {
             VStack(spacing: 10) {
-                Image(systemName: type.wrappedValue.isAI ? "cpu" : icon)
+                Image(systemName: seatIsNeural(seat, type.wrappedValue) ? "brain" : (type.wrappedValue.isAI ? "cpu" : icon))
                     .font(.system(size: 30, weight: .semibold))
                     .foregroundStyle(color)
                 Text(title)
                     .font(.headline.bold())
                     .foregroundStyle(.white)
-                Text(duelDisplayName(type.wrappedValue))
+                Text(seatName(seat, type.wrappedValue))
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.white.opacity(0.86))
                 Text("重复点按切换")
@@ -1281,7 +1316,7 @@ struct DualPlayerSetupView: View {
             .cwGlass(.regular.interactive().tint(color.opacity(0.18)), in: .rect(cornerRadius: PlayerPreset.cardCornerRadius))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(title)，\(duelDisplayName(type.wrappedValue))，重复点按切换")
+        .accessibilityLabel("\(title)，\(seatName(seat, type.wrappedValue))，重复点按切换")
     }
 
     var body: some View {
@@ -1306,43 +1341,18 @@ struct DualPlayerSetupView: View {
             .padding(12)
             .cwGlass(.regular.interactive(), in: .rect(cornerRadius: PlayerPreset.cardCornerRadius))
 
-            VStack(spacing: 10) {
-                HStack(spacing: 8) {
-                    duelEngineButton(title: "Bot 0 · 算法", engine: 0, enabled: true)
-                    // 不能用（权重加载失败、推理失败、设备太慢）时 Bot -1 变灰，点不了
-                    duelEngineButton(title: "Bot -1 · 神经网络", engine: 1, enabled: AZBot.isUsable)
-                }
-                if game.duelBotEngine == 1 && AZBot.isUsable && boardSize != AZBot.boardSize {
-                    Text("Bot -1 只能下 6×6，这个棋盘仍用 Bot 0")
-                        .font(.caption)
-                        .foregroundColor(.white.opacity(0.7))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                HStack {
-                    Text("\(neuralSelected ? AZBot.displayName : "Bot 0") 难度：\(DuelBeginnerBot.displayName(game.duelBotStrength))")
-                        .font(.subheadline.bold())
-                        .foregroundColor(.white)
-                    Spacer()
-                    Text(neuralSelected ? AZBot.detail(game.duelBotStrength) : DuelBeginnerBot.displayDetail(game.duelBotStrength))
-                        .font(.caption)
-                        .foregroundColor(.white.opacity(0.7))
-                }
-                Slider(
-                    value: Binding<Double>(
-                        get: { Double(game.duelBotStrength) },
-                        set: { game.duelBotStrength = Int($0.rounded()) }
-                    ),
-                    in: Double(DuelBeginnerBot.strength)...Double(Nov15DuelSearch.maxStrength),
-                    step: 1
-                )
-                .tint(Color.darkNavyBlue)
-            }
-            .padding(12)
-            .cwGlass(.regular.interactive(), in: .rect(cornerRadius: PlayerPreset.cardCornerRadius))
+            difficultyCard(title: "Bot 0 难度：\(DuelBeginnerBot.displayName(game.duelBotStrength))",
+                           detail: DuelBeginnerBot.displayDetail(game.duelBotStrength),
+                           value: $game.duelBotStrength, enabled: true, note: nil)
+
+            difficultyCard(title: "Bot -1 难度：\(DuelBeginnerBot.displayName(game.duelNNStrength))",
+                           detail: AZBot.detail(game.duelNNStrength),
+                           value: $game.duelNNStrength, enabled: neuralSelectable,
+                           note: !AZBot.isUsable ? "这台设备上 Bot -1 不可用" : (boardSize != AZBot.boardSize ? "Bot -1 只能下 6×6" : nil))
 
             HStack(spacing: 12) {
-                playerCard(title: "玩家 1", type: $playerOneType, color: .red, icon: "person.fill")
-                playerCard(title: "玩家 2", type: $playerTwoType, color: .cyan, icon: "person.fill")
+                playerCard(title: "玩家 1", seat: 0, type: $playerOneType, color: .red, icon: "person.fill")
+                playerCard(title: "玩家 2", seat: 1, type: $playerTwoType, color: .cyan, icon: "person.fill")
             }
 
             Button(action: onStartGame) {
