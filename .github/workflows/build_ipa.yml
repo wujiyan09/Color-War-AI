@@ -52,9 +52,11 @@ jobs:
 
           # Bot -1 CoreML 模型：编译成 .mlmodelc 放进 .app 根目录（SwiftPM 资源包不一定会打进 IPA）；
           # 同时放一份 .mlmodel，编译失败时 App 会在设备上自己编译。
-          if [ -f Resources/ColorWarAZ90.mlmodel ]; then
-            cp Resources/ColorWarAZ90.mlmodel "$APP_DIR/ColorWarAZ90.mlmodel"
-            xcrun coremlcompiler compile Resources/ColorWarAZ90.mlmodel "$APP_DIR/" || echo "coremlcompiler failed, app will compile on device"
+          # 仓库里存成 .coreml，免得 Xcode 自动为 .mlmodel 生成代码（No predominant language 报错）
+          if [ -f Resources/ColorWarAZ90.coreml ]; then
+            cp Resources/ColorWarAZ90.coreml "$APP_DIR/ColorWarAZ90.mlmodel"
+            mkdir -p build/coreml && cp Resources/ColorWarAZ90.coreml build/coreml/ColorWarAZ90.mlmodel
+            xcrun coremlcompiler compile build/coreml/ColorWarAZ90.mlmodel "$APP_DIR/" || echo "coremlcompiler failed, app will compile on device"
             ls -la "$APP_DIR" | grep -i ColorWarAZ || true
           fi
 
