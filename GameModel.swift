@@ -37,6 +37,17 @@ final class GameModel: ObservableObject {
             }
         }
     }
+    /// 对弈双人 Bot 用哪个引擎：0 = Bot 0（算法搜索），1 = Bot -1（神经网络 + MCTS，只支持 6×6）。
+    @Published var duelBotEngine: Int = UserDefaults.standard.integer(forKey: "CW_Duel_BotEngine") {
+        didSet { UserDefaults.standard.set(duelBotEngine, forKey: "CW_Duel_BotEngine") }
+    }
+    /// 现在这局双人 Bot 实际用 Bot -1（选了 Bot -1 且棋盘是 6×6）。
+    var usesNeuralDuelBot: Bool { duelBotEngine == 1 && boardSize == AZBot.boardSize && AZBot.isUsable }
+    /// 本局 Bot -1 因为太慢被截断的步数，累计 3 步就判定这台设备不能用。
+    private var neuralSlowMoves = 0
+    /// 这一局开局时用了 Bot -1：中途被判定变灰也下完这一局，不中途换成 Bot 0。
+    private var neuralLockedSession: UUID?
+    var neuralActiveThisGame: Bool { usesNeuralDuelBot || (neuralLockedSession != nil && neuralLockedSession == currentGameSessionID) }
     @Published var aiDifficultyLevel: AIDifficultyLevel {
         didSet {
             UserDefaults.standard.set(aiDifficultyLevel.rawValue, forKey: "CW_Saved_AIDifficultyLevel")
@@ -1223,6 +1234,47 @@ final class GameModel: ObservableObject {
                        !self.isProcessingCascade
             }
             guard isCurrentTurnValid else { return }
+
+            // 双人 Bot -1：神经网络 + MCTS（只在 6×6；权重没加载到就退回 Bot 0）
+            if currentType == .driveBot && self.isLocalDuelMode && !isWS && activePlayerIndices.count == 2
+                && self.neuralActiveThisGame && self.boardSize == AZBot.boardSize {
+                if self.neuralLockedSession != sessionID {
+                    self.neuralLockedSession = sessionID
+                    self.neuralSlowMoves = 0
+                }
+                let snapshot = (board: board, players: activePlayerIndices, entered: hasEntered)
+                let strength = self.duelBotStrength
+                let botMoves = self.localDuelMoveCount / 2
+                let started = Date()
+                let move = await Task.detached(priority: .userInitiated) {
+                    AZBot.pick(board: snapshot.board, activePlayers: snapshot.players, currentPlayer: targetPlayer,
+                               hasEntered: snapshot.entered, strength: strength, botMovesPlayed: botMoves)
+                }.value
+                guard let move else {
+                    // 推理失败：Bot -1 以后变灰，这局安全结束回到菜单（不卡住、不闪退）
+                    AZBot.markUnusable()
+                    self.duelBotEngine = 0
+                    self.exitToMenu()
+                    return
+                }
+                if move.tooSlow {
+                    self.neuralSlowMoves += 1
+                    if self.neuralSlowMoves >= 3 { AZBot.markUnusable() }  // 这局下完，之后变灰
+                }
+                do {
+                    // 太快的话稍等一下，动画和 Bot 0 节奏差不多
+                    let spent = Date().timeIntervalSince(started)
+                    if spent < 0.25 { try? await Task.sleep(nanoseconds: UInt64((0.25 - spent) * 1_000_000_000)) }
+                    if !Task.isCancelled {
+                        await MainActor.run {
+                            if self.currentGameSessionID == sessionID && self.currentPlayer == targetPlayer && self.isGameInPlay {
+                                self.play(row: move.row, column: move.column, isAIMove: true)
+                            }
+                        }
+                    }
+                    return
+                }
+            }
 
             // 双人「入门」：包在 Bot 3 规则外的弱化外壳，不经过引擎搜索
             if currentType == .driveBot && self.isLocalDuelMode && !isWS && activePlayerIndices.count == 2

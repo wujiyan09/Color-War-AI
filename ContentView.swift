@@ -1220,6 +1220,8 @@ struct DualPlayerSetupView: View {
     let onStartGame: () -> Void
 
     private let supportedBoardSizes = [6, 9, 12]
+    /// 设置页里选了 Bot -1 且棋盘是 6×6（开局后真正用 Bot -1）
+    private var neuralSelected: Bool { game.duelBotEngine == 1 && boardSize == AZBot.boardSize && AZBot.isUsable }
 
     private func nearestSupportedBoardSize(to size: Int) -> Int {
         supportedBoardSizes.min { abs($0 - size) < abs($1 - size) } ?? 6
@@ -1227,9 +1229,29 @@ struct DualPlayerSetupView: View {
 
     // Duel mode: human or the Drive-method Bot 3 only. Bot 1/2 stay in party mode.
     private let selectableBotTypes: [PlayerControlType] = [.human, .driveBot]
+    private func duelEngineButton(title: String, engine: Int, enabled: Bool) -> some View {
+        let selected = enabled && (engine == 1 ? game.duelBotEngine == 1 : game.duelBotEngine != 1 || !AZBot.isUsable)
+        return Button {
+            Haptics.shared.lightImpact()
+            game.duelBotEngine = engine
+        } label: {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .foregroundColor(.white.opacity(enabled ? 1 : 0.35))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 8)
+                .background(
+                    RoundedRectangle(cornerRadius: 10)
+                        .fill(Color.white.opacity(selected ? 0.25 : 0.06))
+                )
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+    }
+
     /// 双人（对弈）里 Bot 3 显示为 Bot 0（只改显示，引擎和 aiKey 不变）。
     private func duelDisplayName(_ type: PlayerControlType) -> String {
-        type == .driveBot ? "Bot 0" : type.displayName
+        type == .driveBot ? (neuralSelected ? AZBot.displayName : "Bot 0") : type.displayName
     }
 
     private func playerCard(title: String, type: Binding<PlayerControlType>, color: Color, icon: String) -> some View {
@@ -1285,12 +1307,23 @@ struct DualPlayerSetupView: View {
             .cwGlass(.regular.interactive(), in: .rect(cornerRadius: PlayerPreset.cardCornerRadius))
 
             VStack(spacing: 10) {
+                HStack(spacing: 8) {
+                    duelEngineButton(title: "Bot 0 · 算法", engine: 0, enabled: true)
+                    // 不能用（权重加载失败、推理失败、设备太慢）时 Bot -1 变灰，点不了
+                    duelEngineButton(title: "Bot -1 · 神经网络", engine: 1, enabled: AZBot.isUsable)
+                }
+                if game.duelBotEngine == 1 && AZBot.isUsable && boardSize != AZBot.boardSize {
+                    Text("Bot -1 只能下 6×6，这个棋盘仍用 Bot 0")
+                        .font(.caption)
+                        .foregroundColor(.white.opacity(0.7))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
                 HStack {
-                    Text("Bot 0 难度：\(DuelBeginnerBot.displayName(game.duelBotStrength))")
+                    Text("\(neuralSelected ? AZBot.displayName : "Bot 0") 难度：\(DuelBeginnerBot.displayName(game.duelBotStrength))")
                         .font(.subheadline.bold())
                         .foregroundColor(.white)
                     Spacer()
-                    Text(DuelBeginnerBot.displayDetail(game.duelBotStrength))
+                    Text(neuralSelected ? AZBot.detail(game.duelBotStrength) : DuelBeginnerBot.displayDetail(game.duelBotStrength))
                         .font(.caption)
                         .foregroundColor(.white.opacity(0.7))
                 }
