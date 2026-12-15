@@ -211,10 +211,10 @@ final class GameModel: ObservableObject {
             return [.human, .mathNightmare, .enhancedNightmare, .driveBot, .disabled]
         }
 
-        let isSeat0 = (idx == 0)
+        // 本地设置里每个颜色（包括红色/座位 0）都能设成未加入；开局仍需至少 2 人（canStartGame）。
         let isMySeat = isOnline && (idx == myPlayerIndex)
         return PlayerControlType.allCases.filter { type in
-            if (isSeat0 || isMySeat) && type == .disabled { return false }
+            if isMySeat && type == .disabled { return false }
             if isGameInPlay { return type == playerTypes[idx] || type.isAI || type == .human }
             if type == .p2pNetwork { return isOnline || isInLobby }
             return true
