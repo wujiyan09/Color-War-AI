@@ -1,241 +1,77 @@
 import Foundation
-import Accelerate
+import CoreML
 
 // MARK: - Bot -1：神经网络（AlphaZero 第 90 轮，128×6）+ MCTS，只用于 6×6 双人对弈
 //
-// 权重文件 ColorWarAZ90.bin：BatchNorm 已折进卷积，float16 存储。
-// 格式：UInt32 magic 'CWZ1'(0x43575A31) + UInt32 参数个数 + float16 参数，顺序：
-//   stem conv 128×(10·9) + bias；6 个残差块各 2 个 conv 128×(128·9) + bias；
-//   policy 1×1 conv 2×128 + bias，pf 1×2 + bias；value 1×1 conv 32×128 + bias，fc 64×32 + bias，fc 1×64 + bias。
+// 推理用 CoreML（ColorWarAZ90.mlmodel）。
 // 规则和训练时一致：第一次落子 +3，之后 +1；满 4 爆开，按格子编号顺序逐波结算；邻居顺序 右、左、下、上。
 
-final class AZWeights: @unchecked Sendable {
-    static let channels = 128
-    static let blocks = 6
-    static let inputPlanes = 10
-    static let expectedCount = 1_789_222
-
-    let stemW: [Float], stemB: [Float]
-    let resW: [[Float]], resB: [[Float]]          // 2 * blocks 个
-    let phW: [Float], phB: [Float]
-    let pfW: [Float], pfB: [Float]
-    let vhW: [Float], vhB: [Float]
-    let v1W: [Float], v1B: [Float]
-    let v2W: [Float], v2B: [Float]
-
-    /// 第一次用到时加载一次，之后共享（只读）。
-    static let shared: AZWeights? = AZWeights.load()
-
+/// Bot -1 的 CoreML 模型（AlphaZero 第 90 轮，128×6，neuralnetwork 格式，权重 fp16，iOS 13+ 能用）。
+/// 输入 board [1,10,6,6]，输出 policy（36 个 logits）、value（tanh，当前走子方视角）。
+/// 模型放在 .app 根目录：优先用 CI 编译好的 ColorWarAZ90.mlmodelc，没有就在设备上把 .mlmodel 编译一次并缓存。
+final class AZModel: @unchecked Sendable {
+    static let shared: AZModel? = AZModel.load()
     static var isAvailable: Bool { shared != nil }
 
-    private static func weightsURL() -> URL? {
-        if let url = Bundle.main.url(forResource: "ColorWarAZ90", withExtension: "bin") { return url }
+    let model: MLModel
+    private let lock = NSLock()
+
+    private init(model: MLModel) { self.model = model }
+
+    private static func findResource(_ name: String, _ ext: String) -> URL? {
+        if let url = Bundle.main.url(forResource: name, withExtension: ext) { return url }
+        let direct = Bundle.main.bundleURL.appendingPathComponent("\(name).\(ext)")
+        if FileManager.default.fileExists(atPath: direct.path) { return direct }
         // SwiftPM 资源包（不用 Bundle.module：资源包不在时它会直接闪退）
         let items = (try? FileManager.default.contentsOfDirectory(at: Bundle.main.bundleURL, includingPropertiesForKeys: nil)) ?? []
         for item in items where item.pathExtension == "bundle" {
-            if let b = Bundle(url: item), let url = b.url(forResource: "ColorWarAZ90", withExtension: "bin") { return url }
-            let direct = item.appendingPathComponent("ColorWarAZ90.bin")
-            if FileManager.default.fileExists(atPath: direct.path) { return direct }
+            let u = item.appendingPathComponent("\(name).\(ext)")
+            if FileManager.default.fileExists(atPath: u.path) { return u }
         }
         return nil
     }
 
-    private static func halfToFloat(_ h: UInt16) -> Float {
-        let sign = UInt32(h & 0x8000) << 16
-        let exp = Int((h >> 10) & 0x1F)
-        let man = UInt32(h & 0x03FF)
-        var bits: UInt32
-        if exp == 0 {
-            if man == 0 {
-                bits = sign
-            } else {
-                // 非规格化数
-                var e = -1
-                var m = man
-                repeat { e += 1; m <<= 1 } while (m & 0x0400) == 0
-                bits = sign | UInt32(127 - 15 - e) << 23 | ((m & 0x03FF) << 13)
-            }
-        } else if exp == 0x1F {
-            bits = sign | 0x7F80_0000 | (man << 13)
-        } else {
-            bits = sign | UInt32(exp - 15 + 127) << 23 | (man << 13)
-        }
-        return Float(bitPattern: bits)
+    private static func compiledURL() -> URL? {
+        if let url = findResource("ColorWarAZ90", "mlmodelc") { return url }
+        guard let raw = findResource("ColorWarAZ90", "mlmodel") else { return nil }
+        let fm = FileManager.default
+        guard let support = try? fm.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true) else { return nil }
+        let cached = support.appendingPathComponent("ColorWarAZ90-v1.mlmodelc")
+        if fm.fileExists(atPath: cached.path) { return cached }
+        guard let tmp = try? MLModel.compileModel(at: raw) else { return nil }
+        try? fm.removeItem(at: cached)
+        if (try? fm.moveItem(at: tmp, to: cached)) != nil { return cached }
+        return tmp
     }
 
-    private static func load() -> AZWeights? {
-        guard let url = weightsURL(), let data = try? Data(contentsOf: url), data.count >= 8 else { return nil }
-        var values: [Float] = []
-        var ok = false
-        data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
-            let magic = raw.loadUnaligned(fromByteOffset: 0, as: UInt32.self)
-            let count = Int(raw.loadUnaligned(fromByteOffset: 4, as: UInt32.self))
-            guard magic == 0x43575A31, count == expectedCount, raw.count >= 8 + count * 2 else { return }
-            values = [Float](repeating: 0, count: count)
-            for i in 0..<count {
-                values[i] = halfToFloat(raw.loadUnaligned(fromByteOffset: 8 + i * 2, as: UInt16.self))
-            }
-            ok = true
-        }
-        guard ok else { return nil }
-        return AZWeights(values)
+    private static func load() -> AZModel? {
+        guard let url = compiledURL() else { return nil }
+        let config = MLModelConfiguration()
+        config.computeUnits = .all   // 有 ANE 用 ANE，A8 这类没有的就自动走 GPU/CPU
+        guard let m = try? MLModel(contentsOf: url, configuration: config) else { return nil }
+        let net = AZModel(model: m)
+        // 试跑一次，确认真的能推理
+        guard net.evaluate([Float](repeating: 0, count: 360)) != nil else { return nil }
+        return net
     }
 
-    private init(_ v: [Float]) {
-        let ch = AZWeights.channels
-        var off = 0
-        func take(_ n: Int) -> [Float] {
-            let s = Array(v[off..<(off + n)])
-            off += n
-            return s
-        }
-        stemW = take(ch * AZWeights.inputPlanes * 9); stemB = take(ch)
-        var rw: [[Float]] = [], rb: [[Float]] = []
-        for _ in 0..<(AZWeights.blocks * 2) {
-            rw.append(take(ch * ch * 9)); rb.append(take(ch))
-        }
-        resW = rw; resB = rb
-        phW = take(2 * ch); phB = take(2)
-        pfW = take(2); pfB = take(1)
-        vhW = take(32 * ch); vhB = take(32)
-        v1W = take(64 * 32); v1B = take(64)
-        v2W = take(64); v2B = take(1)
-    }
-}
-
-/// 一次搜索用的推理器（自带缓冲区，不跨线程共用）。
-final class AZEvaluator {
-    static let side = 6
-    static let cells = 36
-    private let w: AZWeights
-    private var col: [Float]
-    private var h: [Float]
-    private var t: [Float]
-    private var o: [Float]
-    /// im2col 索引：srcIndex[k * 36 + pos] = 源格子，-1 表示越界补 0
-    private let srcIndex: [Int]
-
-    init(weights: AZWeights) {
-        w = weights
-        let ch = AZWeights.channels
-        col = [Float](repeating: 0, count: ch * 9 * AZEvaluator.cells)
-        h = [Float](repeating: 0, count: ch * AZEvaluator.cells)
-        t = [Float](repeating: 0, count: ch * AZEvaluator.cells)
-        o = [Float](repeating: 0, count: ch * AZEvaluator.cells)
-        var idx = [Int](repeating: -1, count: 9 * AZEvaluator.cells)
-        for ky in 0..<3 {
-            for kx in 0..<3 {
-                for r in 0..<6 {
-                    for c in 0..<6 {
-                        let rr = r + ky - 1, cc = c + kx - 1
-                        if rr >= 0 && rr < 6 && cc >= 0 && cc < 6 {
-                            idx[(ky * 3 + kx) * 36 + r * 6 + c] = rr * 6 + cc
-                        }
-                    }
-                }
-            }
-        }
-        srcIndex = idx
-    }
-
-    /// 3×3 卷积：input [cin][36] -> output [cout][36]，加 bias。
-    private func conv3(_ input: [Float], cin: Int, weight: [Float], bias: [Float], cout: Int, into output: inout [Float]) {
-        let n = AZEvaluator.cells
-        let k = cin * 9
-        col.withUnsafeMutableBufferPointer { cp in
-            input.withUnsafeBufferPointer { ip in
-                srcIndex.withUnsafeBufferPointer { sp in
-                    for ci in 0..<cin {
-                        let inBase = ci * n
-                        for kk in 0..<9 {
-                            let rowBase = (ci * 9 + kk) * n
-                            let sBase = kk * n
-                            for pos in 0..<n {
-                                let s = sp[sBase + pos]
-                                cp[rowBase + pos] = s >= 0 ? ip[inBase + s] : 0
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        output.withUnsafeMutableBufferPointer { op in
-            weight.withUnsafeBufferPointer { wp in
-                col.withUnsafeBufferPointer { cp in
-                    vDSP_mmul(wp.baseAddress!, 1, cp.baseAddress!, 1, op.baseAddress!, 1,
-                              vDSP_Length(cout), vDSP_Length(n), vDSP_Length(k))
-                }
-            }
-            for co in 0..<cout {
-                let b = bias[co]
-                let base = co * n
-                for pos in 0..<n { op[base + pos] += b }
-            }
-        }
-    }
-
-    private static func relu(_ a: inout [Float], count: Int) {
-        a.withUnsafeMutableBufferPointer { p in
-            for i in 0..<count where p[i] < 0 { p[i] = 0 }
-        }
-    }
-
-    /// x: 10×36 输入平面。返回 36 个 policy logits 和 value（当前走子方视角，-1…1）。
-    func evaluate(_ x: [Float]) -> (logits: [Float], value: Float) {
-        let ch = AZWeights.channels
-        let n = AZEvaluator.cells
-        let total = ch * n
-        conv3(x, cin: AZWeights.inputPlanes, weight: w.stemW, bias: w.stemB, cout: ch, into: &h)
-        AZEvaluator.relu(&h, count: total)
-        for b in 0..<AZWeights.blocks {
-            conv3(h, cin: ch, weight: w.resW[2 * b], bias: w.resB[2 * b], cout: ch, into: &t)
-            AZEvaluator.relu(&t, count: total)
-            conv3(t, cin: ch, weight: w.resW[2 * b + 1], bias: w.resB[2 * b + 1], cout: ch, into: &o)
-            for i in 0..<total {
-                let s = o[i] + h[i]
-                h[i] = s > 0 ? s : 0
-            }
-        }
-        // policy head
-        var ph = [Float](repeating: 0, count: 2 * n)
-        ph.withUnsafeMutableBufferPointer { pp in
-            w.phW.withUnsafeBufferPointer { wp in
-                h.withUnsafeBufferPointer { hp in
-                    vDSP_mmul(wp.baseAddress!, 1, hp.baseAddress!, 1, pp.baseAddress!, 1, 2, vDSP_Length(n), vDSP_Length(ch))
-                }
-            }
-        }
-        var logits = [Float](repeating: 0, count: n)
-        for pos in 0..<n {
-            let a = max(0, ph[pos] + w.phB[0])
-            let b = max(0, ph[n + pos] + w.phB[1])
-            logits[pos] = w.pfW[0] * a + w.pfW[1] * b + w.pfB[0]
-        }
-        // value head
-        var vh = [Float](repeating: 0, count: 32 * n)
-        vh.withUnsafeMutableBufferPointer { vp in
-            w.vhW.withUnsafeBufferPointer { wp in
-                h.withUnsafeBufferPointer { hp in
-                    vDSP_mmul(wp.baseAddress!, 1, hp.baseAddress!, 1, vp.baseAddress!, 1, 32, vDSP_Length(n), vDSP_Length(ch))
-                }
-            }
-        }
-        var pooled = [Float](repeating: 0, count: 32)
-        for c in 0..<32 {
-            var s: Float = 0
-            let b = w.vhB[c]
-            for pos in 0..<n { s += max(0, vh[c * n + pos] + b) }
-            pooled[c] = s / Float(n)
-        }
-        var hidden = [Float](repeating: 0, count: 64)
-        for j in 0..<64 {
-            var s = w.v1B[j]
-            for c in 0..<32 { s += w.v1W[j * 32 + c] * pooled[c] }
-            hidden[j] = max(0, s)
-        }
-        var v = w.v2B[0]
-        for j in 0..<64 { v += w.v2W[j] * hidden[j] }
-        return (logits, tanh(v))
+    /// x: 10×36 输入平面。失败返回 nil。
+    func evaluate(_ x: [Float]) -> (logits: [Float], value: Float)? {
+        guard x.count == 360,
+              let input = try? MLMultiArray(shape: [1, 10, 6, 6], dataType: .float32) else { return nil }
+        let p = input.dataPointer.bindMemory(to: Float.self, capacity: 360)
+        for i in 0..<360 { p[i] = x[i] }
+        lock.lock(); defer { lock.unlock() }
+        guard let provider = try? MLDictionaryFeatureProvider(dictionary: ["board": MLFeatureValue(multiArray: input)]),
+              let out = try? model.prediction(from: provider),
+              let pol = out.featureValue(for: "policy")?.multiArrayValue,
+              let val = out.featureValue(for: "value")?.multiArrayValue,
+              pol.count >= 36, val.count >= 1 else { return nil }
+        var logits = [Float](repeating: 0, count: 36)
+        for i in 0..<36 { logits[i] = pol[i].floatValue }
+        let v = val[0].floatValue
+        guard v.isFinite, logits.allSatisfy({ $0.isFinite }) else { return nil }
+        return (logits, v)
     }
 }
 
@@ -346,7 +182,7 @@ enum AZBot {
     static var markedUnusable: Bool { UserDefaults.standard.bool(forKey: "CW_AZ_Unusable") }
     static func markUnusable() { UserDefaults.standard.set(true, forKey: "CW_AZ_Unusable") }
     /// Bot -1 能不能选：权重加载成功，而且没被判定为不能用。
-    static var isUsable: Bool { !markedUnusable && AZWeights.isAvailable }
+    static var isUsable: Bool { !markedUnusable && AZModel.isAvailable }
 
     static func level(_ strength: Int) -> Level { levels[max(0, min(levels.count - 1, strength))] }
 
@@ -362,7 +198,7 @@ enum AZBot {
     static func pick(board: [[Cell]], activePlayers: [Int], currentPlayer: Int, hasEntered: [Bool],
                      strength: Int, botMovesPlayed: Int) -> (row: Int, column: Int, tooSlow: Bool)? {
         guard board.count == 6, board.allSatisfy({ $0.count == 6 }), activePlayers.count == 2,
-              let weights = AZWeights.shared else { return nil }
+              let evaluator = AZModel.shared else { return nil }
         let seatA = activePlayers[0], seatB = activePlayers[1]
         guard currentPlayer == seatA || currentPlayer == seatB else { return nil }
         var own = [Int8](repeating: -1, count: 36)
@@ -394,17 +230,17 @@ enum AZBot {
             return (m / 6, m % 6, false)
         }
 
-        let evaluator = AZEvaluator(weights: weights)
         var scores = [Double](repeating: 0, count: 36)
         var tooSlow = false
         if lv.sims == 0 {
-            let (logits, _) = evaluator.evaluate(root.planes())
+            guard let (logits, _) = evaluator.evaluate(root.planes()) else { return nil }
             var mx = -Double.infinity
             for m in legal { mx = max(mx, Double(logits[m])) }
             for m in legal { scores[m] = exp(Double(logits[m]) - mx) }
         } else {
             let search = AZSearch(root: root, evaluator: evaluator, sims: lv.sims)
-            scores = search.run(maxSeconds: maxSeconds)
+            guard let visits = search.run(maxSeconds: maxSeconds) else { return nil }
+            scores = visits
             // 时间上限内连一半的搜索都没跑完 = 这台设备太慢
             tooSlow = search.completedSims * 2 < lv.sims
         }
@@ -439,7 +275,7 @@ enum AZBot {
 
 /// 单局 MCTS（PUCT），和训练用的 mcts_nb.run_search 一样，只是不加 Dirichlet 噪声。
 final class AZSearch {
-    private let evaluator: AZEvaluator
+    private let evaluator: AZModel
     private let sims: Int
     private var visits: [Int32]
     private var valueSum: [Double]
@@ -453,7 +289,7 @@ final class AZSearch {
     private var nodeCount = 0
     private(set) var completedSims = 0
 
-    init(root: AZState, evaluator: AZEvaluator, sims: Int) {
+    init(root: AZState, evaluator: AZModel, sims: Int) {
         self.evaluator = evaluator
         self.sims = sims
         let maxNodes = 1 + (sims + 1) * 36
@@ -501,9 +337,9 @@ final class AZSearch {
     }
 
     /// 返回根节点每个动作的访问次数（长度 36）。
-    func run(maxSeconds: Double) -> [Double] {
+    func run(maxSeconds: Double) -> [Double]? {
         let start = Date()
-        let (rootLogits, _) = evaluator.evaluate(states[0].planes())
+        guard let (rootLogits, _) = evaluator.evaluate(states[0].planes()) else { return nil }
         expand(0, logits: rootLogits)
         var path = [Int]()
         path.reserveCapacity(400)
@@ -539,7 +375,7 @@ final class AZSearch {
             } else if visits[node] > 0 && expanded[node] {
                 backup(path, valueSum[node] / Double(visits[node]))
             } else {
-                let (logits, value) = evaluator.evaluate(s.planes())
+                guard let (logits, value) = evaluator.evaluate(s.planes()) else { return nil }
                 expand(node, logits: logits)
                 backup(path, Double(value))
             }
